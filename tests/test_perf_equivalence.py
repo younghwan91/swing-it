@@ -14,6 +14,9 @@ M11 벡터화는 위의 ``_old_asof_yoy``·``_old_earnings_yoy_panel``(종목별
 
 from __future__ import annotations
 
+import datetime as dt
+import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -21,6 +24,7 @@ import pandas as pd
 import pytest
 
 from swing_it import storage
+from swing_it.engine.panels import yoy_panels
 from swing_it.features import fundamentals
 from swing_it.features.fundamentals import (
     _asof_yoy,
@@ -30,6 +34,8 @@ from swing_it.features.fundamentals import (
     earnings_yoy_panel,
 )
 from swing_it.features.volatility import VOL_WINDOW, realized_vol_panel
+from swing_it.news.judge import append_jsonl
+from swing_it.news.pairs import CALENDAR_CODE, prices_by_day
 from swing_it.price_adjust import adjust_prices, read_inputs_by_year, read_shares, rebuild_adjusted_table
 from swing_it.storage import ADJUSTED_BAR_COLUMNS, DAILY_BAR_COLUMNS, _is_pg, _upsert, upsert_daily_bars_adjusted
 from swing_it.strategies.hedge import universe_market_return
@@ -774,3 +780,190 @@ def test_m11_real_shaped_inputs_take_the_vectorized_path(monkeypatch: pytest.Mon
     monkeypatch.setattr(fundamentals, "_asof_yoy_per_code", _no_fallback)
     for earnings in (_MIXED, _MIXED.astype({"code": object})):
         earnings_yoy_panel(earnings, DATES, knowledge_col=knowledge_col, tie_col="period")
+
+
+# ===========================================================================
+# 둘째 차례 옛 구현 — df2beef 그대로(이름만 _old_*)
+# ===========================================================================
+
+# --- L15: src/swing_it/engine/panels.py yoy_panels -------------------------
+
+def _old_yoy_panels(
+    earnings_panel: pd.DataFrame, codes: Any, dates: Any
+) -> tuple[np.ndarray, np.ndarray]:
+    """Pivot the long earnings panel to code×date ``yoy`` and ``age_days`` arrays.
+
+    Args:
+        earnings_panel: Long ``code``/``date``/``yoy`` (+ optional ``age_days``).
+        codes: Row axis (stock codes) of the output arrays.
+        dates: Column axis (dates) of the output arrays.
+
+    Returns:
+        ``(yoy, age)`` float arrays of shape ``(len(codes), len(dates))``; missing
+        cells are ``NaN``, and ``age`` is all ``NaN`` without an ``age_days`` column.
+    """
+    yoy = (
+        earnings_panel.pivot_table(index="code", columns="date", values="yoy", aggfunc="first")
+        .reindex(index=codes, columns=dates).to_numpy(float)
+    )
+    if "age_days" in earnings_panel.columns:
+        age = (
+            earnings_panel.pivot_table(index="code", columns="date", values="age_days", aggfunc="first")
+            .reindex(index=codes, columns=dates).to_numpy(float)
+        )
+    else:
+        age = np.full_like(yoy, np.nan)
+    return yoy, age
+
+
+# --- L15: src/swing_it/news/judge.py BatchJudge._append (self 만 뺐다) --------
+
+def _old_append(path: Path, row: dict) -> None:
+    """JSONL 파일에 한 행을 덧붙인다(디렉터리가 없으면 만든다).
+
+    Args:
+        path: JSONL 파일.
+        row: 덧붙일 행.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+# --- L15: src/swing_it/news/pairs.py load_prices_by_day 의 read_prices 뒤 ----
+
+def _old_prices_by_day(pr: pd.DataFrame, lo: dt.date, hi: dt.date
+                       ) -> tuple[list[dt.date], dict[dt.date, dict[str, float]]]:
+    """옛 ``load_prices_by_day`` 에서 ``read_prices`` 줄만 뺀 본문(``pr`` 을 고친다 — 사본을 넘긴다)."""
+    pr["date"] = pd.to_datetime(pr["date"]).dt.date
+    trading = sorted(set(pr.loc[pr["code"] == CALENDAR_CODE, "date"]))
+    win = pr[(pr["date"] >= lo) & (pr["date"] <= hi) & pr["trade_value"].notna()]
+    values: dict[dt.date, dict[str, float]] = {}
+    for d, g in win.groupby("date"):
+        values[d] = dict(zip(g["code"], g["trade_value"].astype(float), strict=True))
+    return trading, values
+
+
+# ===========================================================================
+# L15 — yoy_panels 한 번 피벗, append_jsonl 한 번 열기, prices_by_day 고유 날짜만 변환
+# ===========================================================================
+
+def _outcome(fn: Any, *args: Any) -> Any:
+    """결과 또는 예외 종류 — 옛 구현이 예외를 내는 입력이면 새 구현도 같은 종류를 내야 한다."""
+    try:
+        return fn(*args)
+    except Exception as exc:  # noqa: BLE001 — 예외 종류를 비교한다
+        return type(exc)
+
+
+def _panel_inputs() -> dict[str, pd.DataFrame]:
+    base = earnings_yoy_panel(_MIXED, DATES, knowledge_col=KN)
+    dup = pd.DataFrame({
+        "code": ["A", "A", "A", "B", "B", "C"],
+        "date": ["2020-01-02", "2020-01-02", "2020-01-02", "2020-01-03", "2020-01-03", "2020-01-06"],
+        "yoy": [np.nan, 0.5, 0.7, 0.1, np.nan, np.nan],
+        "age_days": [3.0, np.nan, 5.0, np.nan, 2.0, np.nan],
+    })
+    return {
+        "panel": base,
+        "dup_first_skips_nan": dup,
+        "int_age": dup.assign(age_days=[3, 4, 5, 1, 2, 6]),
+        "yoy_all_nan": base.assign(yoy=np.nan),
+        "age_all_nan": base.assign(age_days=np.nan),
+        "both_all_nan": dup.assign(yoy=np.nan, age_days=np.nan),
+        "no_age": base.drop(columns="age_days"),
+        "empty": base.iloc[:0],
+    }
+
+
+@pytest.mark.parametrize("name", list(_panel_inputs()))
+def test_l15_yoy_panels_single_pivot_matches_two_pivots(name: str) -> None:
+    frame = _panel_inputs()[name]
+    codes = ["H", "A", "B", "C", "D", "E", "F", "G", "ZZZ"]
+    dates = [*DATES, "2020-04-01"]
+    new, old = _outcome(yoy_panels, frame, codes, dates), _outcome(_old_yoy_panels, frame, codes, dates)
+    if isinstance(old, type):
+        assert new is old
+        return
+    for n, o in zip(new, old, strict=True):
+        assert n.dtype == o.dtype and n.shape == o.shape
+        np.testing.assert_array_equal(n, o)
+
+
+_JSONL_ROWS = [
+    {"key": "a", "input_hash": "h1", "v2": {"reason": "기관 순매수 이어짐", "score": 0.5}},
+    {"key": "b", "reason": "schema", "detail": None, "batch_id": "msgbatch_1"},
+    {"key": "c", "detail": "줄\n바꿈·\"따옴표\"", "n": 3},
+]
+
+
+def test_l15_append_jsonl_bytes_match_per_row_open(tmp_path: Path) -> None:
+    old_p, new_p = tmp_path / "old" / "sub" / "cache.jsonl", tmp_path / "new" / "sub" / "cache.jsonl"
+    for p in (old_p, new_p):  # 이미 있는 내용 뒤에 붙는다
+        p.parent.mkdir(parents=True)
+        p.write_text('{"key": "pre"}\n')
+    for r in _JSONL_ROWS:
+        _old_append(old_p, r)
+    append_jsonl(new_p, _JSONL_ROWS)
+    assert new_p.read_bytes() == old_p.read_bytes()
+    # 디렉터리가 없을 때도 같다.
+    old_q, new_q = tmp_path / "o2" / "x" / "e.jsonl", tmp_path / "n2" / "x" / "e.jsonl"
+    for r in _JSONL_ROWS:
+        _old_append(old_q, r)
+    append_jsonl(new_q, _JSONL_ROWS)
+    assert new_q.read_bytes() == old_q.read_bytes()
+
+
+def test_l15_append_jsonl_empty_and_midway_failure_match_old(tmp_path: Path) -> None:
+    missing = tmp_path / "never" / "x.jsonl"
+    append_jsonl(missing, [])
+    assert not missing.parent.exists()  # 옛 루프도 행이 없으면 디렉터리를 만들지 않았다
+    bad = [{"key": "ok"}, {"key": object()}, {"key": "after"}]
+    old_p, new_p = tmp_path / "o" / "e.jsonl", tmp_path / "n" / "e.jsonl"
+    with pytest.raises(TypeError):
+        for r in bad:
+            _old_append(old_p, r)
+    with pytest.raises(TypeError):
+        append_jsonl(new_p, bad)
+    assert new_p.read_bytes() == old_p.read_bytes() == b'{"key": "ok"}\n'
+
+
+def _prices_rows() -> pd.DataFrame:
+    other = "000660"
+    rows = [
+        (CALENDAR_CODE, "2023-12-28", 90.0), (CALENDAR_CODE, "2024-01-02", 100.0),
+        (CALENDAR_CODE, "2024-01-03", 110.0), (CALENDAR_CODE, "2024-01-04", np.nan),
+        (CALENDAR_CODE, "2024-01-05", 120.0),
+        (other, "2024-01-03", 5.5), (other, "2024-01-04", 6.5), (other, "2024-01-05", np.nan),
+        (other, "2024-01-08", 7.0),
+        ("900001", "2024-01-03", 1.25), ("900001", None, 3.0), (None, "2024-01-04", 2.0),
+    ]
+    df = pd.DataFrame(rows, columns=["code", "date", "trade_value"])
+    return df.sample(frac=1.0, random_state=5)
+
+
+def _prices_inputs() -> dict[str, pd.DataFrame]:
+    df = _prices_rows()
+    dup_index = df.copy()
+    dup_index.index = np.zeros(len(df), dtype=int)
+    date_objects = df.assign(date=pd.to_datetime(df["date"]).dt.date)  # Postgres 는 date 객체로 준다
+    return {"str_dates": df, "dup_index": dup_index, "date_objects": date_objects, "empty": df.iloc[:0]}
+
+
+@pytest.mark.parametrize("window", [
+    (dt.date(2024, 1, 3), dt.date(2024, 1, 5)),
+    (dt.date(2023, 12, 1), dt.date(2024, 1, 31)),
+    (dt.date(2025, 1, 1), dt.date(2025, 1, 31)),
+    (dt.date(2024, 1, 5), dt.date(2024, 1, 3)),
+], ids=["inner", "all", "none", "inverted"])
+@pytest.mark.parametrize("name", list(_prices_inputs()))
+def test_l15_prices_by_day_matches_per_row_date_objects(name: str, window: tuple[dt.date, dt.date]) -> None:
+    pr = _prices_inputs()[name]
+    lo, hi = window
+    t_new, v_new = prices_by_day(pr.copy(), lo, hi)
+    t_old, v_old = _old_prices_by_day(pr.copy(), lo, hi)
+    assert t_new == t_old
+    assert all(type(d) is dt.date for d in t_new)
+    assert list(v_new) == list(v_old)
+    assert all(type(d) is dt.date for d in v_new)
+    assert [list(v.items()) for v in v_new.values()] == [list(v.items()) for v in v_old.values()]

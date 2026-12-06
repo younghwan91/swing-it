@@ -446,14 +446,42 @@ def load_prices_by_day(con: Any, lo: dt.date, hi: dt.date) -> tuple[list[dt.date
     Raises:
         CheckError: ``hi`` 가 2026-09-14 이상일 때 — 그 뒤 거래대금에는 애프터마켓이 섞였다(#19).
     """
-    import pandas as pd  # noqa: PLC0415
-
     from swing_it.storage import read_prices  # noqa: PLC0415
 
     pr = read_prices(con, cols=("code", "date", "trade_value"), end=hi.isoformat())
-    pr["date"] = pd.to_datetime(pr["date"]).dt.date
-    trading = sorted(set(pr.loc[pr["code"] == CALENDAR_CODE, "date"]))
-    win = pr[(pr["date"] >= lo) & (pr["date"] <= hi) & pr["trade_value"].notna()]
+    return prices_by_day(pr, lo, hi)
+
+
+def prices_by_day(pr: Any, lo: dt.date, hi: dt.date) -> tuple[list[dt.date], dict[dt.date, dict[str, float]]]:
+    """:func:`load_prices_by_day` 의 DB 밖 부분 — 읽은 일봉에서 (거래일 달력, 창 안 날짜별 거래대금).
+
+    날짜를 행마다 파이썬 ``date`` 로 바꾸지 않는다(#27 L15 — 600만 행이면 약 300MB). 서로 다른 날짜 값(수천 개)만
+    바꾸고, 달력·창 비교도 그 값들에서 한 뒤 행으로 펼친다. 행마다 바꾸던 때와 같은 변환(``to_datetime`` →
+    ``.date``)·같은 비교(object 열의 ``>=``·``<=``)를 같은 값에 하므로 결과가 같다(tests/test_perf_equivalence.py).
+
+    Args:
+        pr: ``code``·``date``·``trade_value`` 열의 일봉 프레임(:func:`swing_it.storage.read_prices` 결과).
+        lo: 거래대금 창 시작일(포함).
+        hi: 거래대금 창 끝일(포함).
+
+    Returns:
+        (:data:`CALENDAR_CODE` 일봉이 있는 날 전부(정렬), 창 안 날짜별 ``{code: trade_value}``).
+    """
+    import numpy as np  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
+
+    ids, raw = pd.factorize(pr["date"])
+    # 서로 다른 날짜 값의 date 객체. 결측 날짜(ids == -1)는 행마다 바꾸던 때처럼 NaT 가 되게 맨 끝에 둔다.
+    day_of = np.empty(len(raw) + 1, dtype=object)
+    day_of[:-1] = pd.to_datetime(raw).date
+    day_of[-1] = pd.NaT
+    days = pd.Series(day_of, dtype=object)
+    on_calendar = (pr["code"] == CALENDAR_CODE).to_numpy(dtype=bool, na_value=False)
+    trading = sorted(set(day_of[ids[on_calendar]]))
+    in_window = ((days >= lo) & (days <= hi)).to_numpy(dtype=bool)
+    rows = in_window[ids] & pr["trade_value"].notna().to_numpy(dtype=bool)
+    win = pr.loc[rows].reset_index(drop=True)
+    win["date"] = pd.Series(day_of[ids[rows]], dtype=object)
     values: dict[dt.date, dict[str, float]] = {}
     for d, g in win.groupby("date"):
         values[d] = dict(zip(g["code"], g["trade_value"].astype(float), strict=True))
