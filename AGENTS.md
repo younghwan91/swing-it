@@ -20,7 +20,7 @@
 ## 코드 컨벤션·금지 패턴
 - 파일마다 `from __future__ import annotations`. 주석·docstring 은 한국어가 기본. 선택 의존(psycopg2·optuna·numba·cvxpy)은 함수 안에서
   `# noqa: PLC0415` 를 달아 import 하고, 시험은 `pytest.importorskip` 로 건너뛴다(단 CI `research` 잡은 건너뛰면 실패).
-- ruff 규칙은 `E4,E7,E9,F` 로 고정(`ruff==0.16.2`). 미사용 import·미정의 이름은 CI 가 막는다.
+- ruff 규칙은 `E4,E7,E9,F,PLW1514` 로 고정(PLW1514 = 파일 열 때 `encoding="utf-8"` 필수 — Windows 한글 깨짐 방지)(`ruff==0.16.2`). 미사용 import·미정의 이름은 CI 가 막는다.
 - 라이브러리 함수는 리포터다 — `"PASS"`/`"FAIL"` 문자열을 반환하거나 박지 않는다(린트 c).
 - 금지: `src` 에서 `research` import(a), `storage.py` 밖의 `SELECT … FROM earnings`/`daily_bars*`(d)(g), `supply_demand JOIN stocks`(g2),
   `prop_gate` 없이 만든 `*_gate.py`(f), `config=` 없는 `prop_gate` 호출(e), `require_execution_approval` 없는 주문 API 사용(l),
