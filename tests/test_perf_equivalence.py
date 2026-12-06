@@ -6,6 +6,10 @@
 같은 날 두 분기(동률)·단일 행 종목·NaN·중복 날짜·중복 인덱스·빈 입력.
 
 옛 구현은 고치지 않는다. 새 구현이 옛 구현과 갈라지면 이 파일이 아니라 새 구현을 고친다.
+
+둘째 차례(M11 의 ``merge_asof(by=...)`` 벡터화, L15)는 파일 끝 절에 있다. 그 옛 구현은 df2beef 본문이다.
+M11 벡터화는 위의 ``_old_asof_yoy``·``_old_earnings_yoy_panel``(종목별 루프)과 맞댄다.
+``scripts/bench_hot_paths.py`` 가 이 파일의 ``_old_*`` 를 가져다 큰 합성 입력에서 시간·피크 메모리를 잰다.
 """
 
 from __future__ import annotations
@@ -17,7 +21,9 @@ import pandas as pd
 import pytest
 
 from swing_it import storage
+from swing_it.features import fundamentals
 from swing_it.features.fundamentals import (
+    _asof_yoy,
     blend_rank,
     combined_signal,
     earnings_yield_panel,
@@ -653,3 +659,118 @@ def test_m15_code_set_intersection_matches_old(codes: pd.Series, expected: set[s
     new = expected & set(df["code"].drop_duplicates().astype(str))
     assert new == old_a == old_b
     assert bool(new) == bool(old_a)
+
+
+# ===========================================================================
+# M11 — merge_asof(by=...) 한 번이 종목별 merge_asof 루프와 값·dtype·순서까지 같다
+# ===========================================================================
+
+def _no_fallback(*args: Any, **kwargs: Any) -> pd.DataFrame:
+    raise AssertionError("벡터화 경로를 타야 할 입력이 종목별 루프로 빠졌다")
+
+
+_PANEL_DATES = pd.to_datetime(pd.Series(["2020-01-02", "2020-01-03", "2020-01-06", "2020-01-07"], name="date"))
+_PANEL_DATES_DUP = pd.concat([_PANEL_DATES, _PANEL_DATES.iloc[[1, 1, 3]]]).sort_values().reset_index(drop=True)
+
+# A: 같은 날(01-03) 두 행 — 나중 행이 이긴다, 01-06 갱신. C: 패널 전 공시(전부 맞음). D: 첫 날 당일 공시(정확 일치).
+# B: 패널 뒤 공시(전부 NaN — int 값이면 float 로 올림). None: 종목 결측(루프의 groupby 가 버린다).
+_ASOF_CODES = ["A", "C", "A", "A", None, "B", "D"]
+_ASOF_AVAILS = ["2020-01-03", "2019-12-31", "2020-01-03", "2020-01-06", "2020-01-02", "2020-01-10", "2020-01-02"]
+_ASOF_VALUES = {
+    "float_nan": [0.1, 0.2, np.nan, 0.4, 9.9, 0.5, 0.6],
+    "int": [1, 2, 3, 4, 9, 5, 6],
+    "bool": [True, False, False, True, True, True, False],
+}
+
+
+def _ea(codes: list, avails: list[str], values: Any, code_dtype: Any = None) -> pd.DataFrame:
+    """``_asof_yoy`` 입력 — ``_avail`` 안정 정렬(동률은 입력 순서), 인덱스는 일부러 뒤섞인 정수."""
+    ea = pd.DataFrame({
+        "code": pd.Series(codes, dtype=code_dtype),
+        "_avail": pd.to_datetime(pd.Series(avails)),
+        "v": values,
+    })
+    ea.index = np.arange(len(ea))[::-1] * 7 + 3
+    return ea.sort_values("_avail", kind="stable")
+
+
+@pytest.mark.parametrize("dates", [_PANEL_DATES, _PANEL_DATES_DUP], ids=["dates", "dup_dates"])
+@pytest.mark.parametrize("values", list(_ASOF_VALUES.values()), ids=list(_ASOF_VALUES))
+@pytest.mark.parametrize("code_dtype", [None, object, "string"], ids=["default", "object", "string"])
+def test_m11_asof_yoy_vectorized_matches_per_code_loop(monkeypatch: pytest.MonkeyPatch, code_dtype: Any,
+                                                       values: list, dates: pd.Series) -> None:
+    ea = _ea(_ASOF_CODES, _ASOF_AVAILS, values, code_dtype)
+    old = _old_asof_yoy(ea, dates, "v")
+    monkeypatch.setattr(fundamentals, "_asof_yoy_per_code", _no_fallback)
+    new = _asof_yoy(ea, dates, "v")
+    pd.testing.assert_frame_equal(new, old, check_exact=True, check_dtype=True)
+
+
+def test_m11_asof_yoy_all_matched_int_keeps_int_dtype_like_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    ea = _ea(["C", "D", "C"], ["2019-12-31", "2020-01-02", "2020-01-02"], [1, 2, 3])
+    old = _old_asof_yoy(ea, _PANEL_DATES, "v")
+    monkeypatch.setattr(fundamentals, "_asof_yoy_per_code", _no_fallback)
+    new = _asof_yoy(ea, _PANEL_DATES, "v")
+    assert old["yoy"].dtype == np.int64 and old["age_days"].dtype == np.int64  # 맞지 않는 칸이 없으면 올림도 없다
+    pd.testing.assert_frame_equal(new, old, check_exact=True, check_dtype=True)
+
+
+@pytest.mark.parametrize("case", ["int_codes", "category_codes", "empty_dates", "no_codes", "empty"])
+def test_m11_asof_yoy_fallback_and_empty_match_old(case: str) -> None:
+    dates = _PANEL_DATES
+    if case == "int_codes":
+        ea = _ea([1, 2, 1], ["2020-01-02", "2020-01-03", "2020-01-06"], [0.1, 0.2, 0.3])
+    elif case == "category_codes":
+        ea = _ea(["A", "B", "A"], ["2020-01-02", "2020-01-03", "2020-01-06"], [0.1, 0.2, 0.3], "category")
+    elif case == "empty_dates":
+        ea = _ea(["A", "B"], ["2020-01-02", "2020-01-03"], [0.1, 0.2])
+        dates = _PANEL_DATES.iloc[:0]
+    elif case == "no_codes":
+        ea = _ea([None, None], ["2020-01-02", "2020-01-03"], [0.1, 0.2], object)
+    else:
+        ea = _ea([], [], [])
+    pd.testing.assert_frame_equal(_asof_yoy(ea, dates, "v"), _old_asof_yoy(ea, dates, "v"),
+                                  check_exact=True, check_dtype=True)
+
+
+def _m11_inputs() -> dict[str, pd.DataFrame]:
+    shuffled = _MIXED.sample(frac=1.0, random_state=11)
+    return {
+        "mixed": _MIXED,
+        "unsorted": shuffled,
+        "object_codes": _MIXED.astype({"code": object}),
+        "string_codes": _MIXED.astype({"code": "string"}),
+        "null_code": pd.concat([_MIXED, _earnings((None, "2019Q4", "20200110", "20200110", 0.9))],
+                               ignore_index=True),
+        "single_row": _earnings(("Z", "2019Q4", "20200110", "20200110", 0.25)),
+        "int_partial": _earnings(("A", "2019Q3", "20191115", "20191115", 1), ("A", "2019Q4", "20200214", "20200214", 2),
+                                 ("B", "2019Q4", "20200110", "20200110", 3), ("B", "2019Q4", "20200110", "20200120", 4)),
+        "int_full": _earnings(("A", "2019Q3", "20191115", "20191115", 1), ("B", "2019Q3", "20191201", "20191201", 2)),
+        "all_versioned": _ALL_VERSIONED,
+        "empty": _earnings(),
+    }
+
+
+_M11_INPUTS = _m11_inputs()
+
+
+@pytest.mark.parametrize("trading", [DATES, DATES[::-1] + DATES[10:13]], ids=["dates", "reversed_dup"])
+@pytest.mark.parametrize("tie_col", [None, "period"])
+@pytest.mark.parametrize("knowledge_col", [None, KN])
+@pytest.mark.parametrize("name", list(_M11_INPUTS))
+def test_m11_vectorized_earnings_yoy_panel_matches_old_loop(name: str, knowledge_col: str | None,
+                                                            tie_col: str | None, trading: list[str]) -> None:
+    earnings = _M11_INPUTS[name]
+    kw: dict[str, Any] = {"knowledge_col": knowledge_col, "tie_col": tie_col}
+    new = earnings_yoy_panel(earnings, trading, **kw)
+    old = _old_earnings_yoy_panel(earnings, trading, **kw)
+    pd.testing.assert_frame_equal(new, old, check_exact=True, check_dtype=True)
+
+
+@pytest.mark.parametrize("knowledge_col", [None, KN])
+def test_m11_real_shaped_inputs_take_the_vectorized_path(monkeypatch: pytest.MonkeyPatch,
+                                                         knowledge_col: str | None) -> None:
+    """문자열 종목 코드(운영 입력의 모양)가 조용히 루프로 빠지면 벡터화가 죽은 채로 초록이 된다 — 그걸 막는다."""
+    monkeypatch.setattr(fundamentals, "_asof_yoy_per_code", _no_fallback)
+    for earnings in (_MIXED, _MIXED.astype({"code": object})):
+        earnings_yoy_panel(earnings, DATES, knowledge_col=knowledge_col, tie_col="period")
