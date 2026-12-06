@@ -585,6 +585,7 @@ def read_prices(con: Any, *, cols: "tuple[str, ...] | None" = None,
             볼 수 없으니 거부한다. 폐지 백필이 없는 표(``daily_bars_raw``)도 명시해야 읽힌다.
         end: 상한(포함). 2026-09-14 이상이면 :class:`~swing_it.pipeline.checks.CheckError` — 이 뒤의
             고가·저가·종가·거래량은 애프터마켓이 섞였고 이 함수는 정규장 값을 만들지 못한다.
+            ``"20260913"`` 처럼 날짜로 읽히는 다른 형식은 검사한 날짜를 ``YYYY-MM-DD`` 로 바꿔 묶는다.
 
             **기본값 정책.** ``None`` 은 옛 호출 그대로 표 전체다(오염 구간 포함). 옛 러너는 사전등록 창이 그 전에
             끝나고, 결과를 바꾸지 않으려고 놔뒀다. 파이프라인을 선언한 새 러너는 린트 (k) 가 ``end=`` 를 요구한다.
@@ -606,7 +607,9 @@ def read_prices(con: Any, *, cols: "tuple[str, ...] | None" = None,
     sel = ", ".join(cols or _PRICE_READ_COLS)
     tail, params = "", None
     if end is not None:
-        check_price_end(end)
+        # 검사한 날짜를 YYYY-MM-DD 로 묶는다. SQLite 의 date 는 문자열이라 원문 "20260913" 을 그대로 묶으면
+        # '2026-12-31' <= '20260913' 이 참이 되어 오염 구간 전체가 돌아온다(#19). PG 는 이미 이 형식이면 그대로다.
+        end = check_price_end(end).strftime("%Y-%m-%d")
         tail, params = f" WHERE date <= {'%s' if _is_pg(con) else '?'} ORDER BY code, date", (end,)
     df = pd.read_sql_query(f"SELECT {sel} FROM {table}{tail}", con, params=params)  # noqa: S608 — 컬럼·테이블은 모듈 상수
     if require_delisted:
