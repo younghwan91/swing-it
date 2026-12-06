@@ -6,6 +6,7 @@
 - [2. 왜 이렇게 만들었나 — 알파 심사 프레임워크](#2-왜-이렇게-만들었나--알파-심사-프레임워크)
 - [3. 구조](#3-구조)
 - [4. 개발](#4-개발)
+- [5. 설정](#5-설정)
 <!-- /toc -->
 
 ## 2. 왜 이렇게 만들었나 — 알파 심사 프레임워크
@@ -57,7 +58,7 @@ PEAD 를 넘어선 두 후속 연구도 닫혔다. 위험모델·최적화 북�
 flowchart TD
     AF["quant-airflow (외부 저장소)\nDART·키움·KRX·네이버 수집"] -->|적재| DB[("PostgreSQL /\nTimescaleDB")]
 
-    DB -->|"SELECT 전용"| ST["storage.py\n유일한 DB 접근 정문"]
+    DB -->|"읽기"| ST["storage.py\n유일한 DB 접근 정문"]
 
     ST --> ALPHA["research/ +\nengine·validation·diagnostics·features·book"]
     ALPHA --> PEAD["sw-pead\n(strategies/pead.py)\n게이트 통과 알파 재현 백테스트"]
@@ -66,16 +67,20 @@ flowchart TD
 
 ```
 src/swing_it/
-├── storage.py           # 읽기 전용 DB 접근 — 유일한 정문
+├── storage.py           # DB 접근 정문 — 읽기 함수 전부 (쓰기는 수정주가 재구축 upsert 하나)
 ├── pipeline/            # 11단계 게이트 · 원장 · 단계 입력 검사
 ├── book/                # 포트폴리오 북 — 순위·최적화 구성, 위험모델 입력, 비용, 회계, 널
 ├── price_adjust.py      # 조정주가 생성 (quant-airflow 의 *_price_adjust DAG 가 실행)
-├── news/                # 기사 LLM 판정 (Batch API)
+├── news/                # 기사 LLM 판정 (Batch API) · 판정 원장 쓰기
 └── engine/ validation/ diagnostics/ features/ strategies/   # 알파 심사 라이브러리
-scripts/                 # check_guardrails · make_hero
-research/                # 신호 정의 · 실험 러너 · VERDICT/TRIALS 원장
-docs/                    # alpha-research.md · GUARDRAILS.md · 전략 문서
+scripts/                 # check_guardrails · check_pipeline_mutations · compare_price_adjust · make_hero · make_research_figures
+research/                # 실험 러너(experiments/) · 신호(signals/) · 판정문과 시행 원장(logs/<study>/)
+tests/                   # 단위·골든 시험 (DB·네트워크 불요)
+examples/                # 합성 데이터 데모
+docs/                    # alpha-research.md · GUARDRAILS.md · PIPELINE.md · 전략 문서 · code_reviews/(파일별 리뷰)
 ```
+
+모듈 사이의 호출 관계, 데이터 흐름, DB 테이블과 환경 변수 명세는 [ARCHITECTURE.md](../ARCHITECTURE.md)에 있습니다.
 
 ## 4. 개발
 
@@ -87,3 +92,14 @@ uv run python scripts/make_hero.py            # 첫 화면 그림 재생성 → 
 ```
 
 `src` 는 `research` 를 import 하지 않는다(린트 (a)). 실험 파이프라인 규약은 [`research/TEMPLATE.md`](../research/TEMPLATE.md).
+
+## 5. 설정
+
+| 항목 | 설명 | 기본값 |
+|---|---|---|
+| `KR_QUANT_DB` | TimescaleDB 접속 문자열(`postgresql://…`). `pg` extra 가 필요합니다 | 비우면 `data/swing_it.db` SQLite |
+| `ANTHROPIC_API_KEY` | 뉴스 판정(`swing_it.news`)에만 씁니다 | 없음 |
+| `SWING_DART_DBS` | DART 공시 SQLite 경로 목록(`features/catalysts.py`) | 형제 저장소 경로 |
+| `sw-pead --earnings-csv … --horizon … --adv-floor … --top-n …` | PEAD 재현 백테스트 인자. `--earnings-csv` 는 필수이고 `--adv-floor` 단위는 백만원입니다 | horizon 60 · adv-floor 20000 · top-n 5 |
+
+`sw-pead --end` 는 가격 상한(포함)이다. 기본값은 2026-09-13 이고, 2026-09-14 이후는 애프터마켓 오염 구간이라 거부된다.

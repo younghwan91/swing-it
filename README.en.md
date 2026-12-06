@@ -67,13 +67,16 @@ Running this shows pure zero-signal draws passing 5 of 6 positive folds 46% of t
 - **The bar is the 95th percentile of the strategy's own randomized version.** Random negative controls, purge/embargo, and Deflated Sharpe are enforced in the shared harness, and a CI lint breaks the build for any gate that bypasses it.
 - **Rejection is the deliverable.** Every hypothesis leaves a verdict with supporting numbers in `research/logs/*/VERDICT.md`. So far, only PEAD has passed the gate.
 
-The 8-check gate, 11-stage pipeline, repository layout, and development commands are in the [Guide](docs/guide.md).
+The 8-check gate, 11-stage pipeline, repository layout, environment variables and `sw-pead` options, and development commands are in the [Guide](docs/guide.md). Data flow between modules and the DB and external API interfaces are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Docs
 
 | Document | Contents |
 |---|---|
-| [`docs/guide.md`](docs/guide.md) | Alpha screening framework, repository architecture, and development commands |
+| [`docs/guide.md`](docs/guide.md) | Alpha screening framework, repository layout, settings, and development commands |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Data flow, module dependency graph, DB / environment variable / external API interfaces |
+| [`AUDIT_MASTER.md`](AUDIT_MASTER.md) | Static code audit findings and graded patch roadmap |
+| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents (`CLAUDE.md` links to this file) |
 | [`docs/alpha-research.md`](docs/alpha-research.md) | Full verdict logs, gate architecture, edge anatomy, guardrail lints, data schema |
 | [`docs/GUARDRAILS.md`](docs/GUARDRAILS.md) | Canonical research discipline — pre-registration template & definition of done |
 | [`docs/PIPELINE.md`](docs/PIPELINE.md) | 11 stages — stage functions, gate rules, adding a new study, what it cannot prevent |
