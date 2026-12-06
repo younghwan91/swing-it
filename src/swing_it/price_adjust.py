@@ -136,7 +136,15 @@ THIN_DAYS, THIN_RATIO = 20, 0.01  # 미반영 기업행동 판정 제외: 앞 20
 
 
 def _legacy_events(close: np.ndarray, allowed: np.ndarray) -> list[tuple[int, float]]:
-    """옛 규칙: ±30% 초과 + 앞뒤 3일 레벨 유지면 분할. ``allowed[t]`` 인 날만 후보(원주가 없는 날)."""
+    """옛 규칙: ±30% 초과 + 앞뒤 3일 레벨 유지면 분할. ``allowed[t]`` 인 날만 후보(원주가 없는 날).
+
+    Args:
+        close: 한 종목의 시간순 수정 종가.
+        allowed: ``close`` 와 같은 길이의 bool 배열 — 옛 규칙을 적용해도 되는 날.
+
+    Returns:
+        ``(t, ratio)`` 목록 — 분할로 본 날 위치와 그날 종가 비 ``close[t] / close[t-1]``.
+    """
     n = len(close)
     out: list[tuple[int, float]] = []
     if n <= PERSIST_DAYS + 1:
@@ -163,16 +171,41 @@ def _legacy_events(close: np.ndarray, allowed: np.ndarray) -> list[tuple[int, fl
 
 
 def _in_band(r: np.ndarray, eps: np.ndarray | float) -> np.ndarray:
+    """수익률 비 ``r`` 이 가격제한 범위 [BAND_LO, BAND_HI] 를 ``eps`` 여유로 넓힌 안에 드는가.
+
+    Args:
+        r: 하루 수익률 비(가격 / 전일 가격).
+        eps: 범위 양쪽 여유(스칼라 또는 ``r`` 과 같은 모양).
+
+    Returns:
+        ``r`` 과 같은 모양의 bool 배열(NaN 은 False).
+    """
     return (r >= BAND_LO - eps) & (r <= BAND_HI + eps)
 
 
 def _step_tol(db: np.ndarray, pdb: np.ndarray) -> np.ndarray:
+    """계단 문턱 — ``STEP_TOL`` 에 수정가 정수 반올림 폭(``ROUND_K`` × (1/|db| + 1/|pdb|))을 더한다.
+
+    Args:
+        db: 그날 수정 가격.
+        pdb: 전일 수정 가격.
+
+    Returns:
+        ``|q − 1|`` 이 이보다 커야 계단으로 보는 문턱(원소별, 0 가격은 inf).
+    """
     with np.errstate(invalid="ignore", divide="ignore"):
         return STEP_TOL + ROUND_K * (1 / np.abs(db) + 1 / np.abs(pdb))
 
 
 def _thin_before(volume: np.ndarray | None) -> np.ndarray:
-    """행 t 앞 THIN_DAYS 거래일 평균 거래량이 t 거래량의 THIN_RATIO 미만인가(거래량을 모르면 False)."""
+    """행 t 앞 THIN_DAYS 거래일 평균 거래량이 t 거래량의 THIN_RATIO 미만인가(거래량을 모르면 False).
+
+    Args:
+        volume: 한 종목의 시간순 거래량(NaN 은 0 으로 센다) 또는 ``None``.
+
+    Returns:
+        ``volume`` 과 같은 길이의 bool 배열. ``volume`` 이 ``None`` 이면 길이 0 배열.
+    """
     if volume is None:
         return np.zeros(0, dtype=bool)
     v = np.where(np.isfinite(volume), volume, 0.0)
@@ -192,9 +225,18 @@ def _classify(close: np.ndarray, raw: np.ndarray, ref: np.ndarray,
     """한 종목(시간순)의 날마다 조정 배수를 고른다. ``aftermarket[t]`` = 전일(t−1)이 AFTERMARKET_FROM 이후.
     ``shares[t]`` = 그날 기준 as-of 상장주식수(모르면 NaN) — 심판 없는 병합 판정(3c)에만 쓴다.
 
-    반환 (factor, kind, amb_q):
-      factor[t] — 그날 **앞** 이력에 곱할 배수(1 = 그대로). kind[t] — 진단 라벨(빈 문자열 = 해당 없음).
-      amb_q[t]  — 심판 없는 제한폭 안 계단의 q(아니면 NaN). 이음매 날 판정(CLUSTER_MIN)은 종목을 모아 본 뒤 한다.
+    Args:
+        close: 수정 종가(``daily_bars.close``).
+        raw: 원 종가(``raw_close``, 없으면 NaN).
+        ref: 심판 m = 1 + flu_rt/1e4(없으면 NaN).
+        aftermarket: 행마다 전일이 AFTERMARKET_FROM 이후인가. ``None`` 이면 전부 False.
+        volume: 거래량. ``None`` 이거나 길이가 다르면 전부 NaN 으로 본다.
+        shares: 그날 기준 as-of 상장주식수. ``None`` 이면 3c 판정을 건너뛴다.
+
+    Returns:
+        반환 (factor, kind, amb_q):
+          factor[t] — 그날 **앞** 이력에 곱할 배수(1 = 그대로). kind[t] — 진단 라벨(빈 문자열 = 해당 없음).
+          amb_q[t]  — 심판 없는 제한폭 안 계단의 q(아니면 NaN). 이음매 날 판정(CLUSTER_MIN)은 종목을 모아 본 뒤 한다.
     """
     n = len(close)
     factor = np.ones(n)
@@ -331,7 +373,16 @@ def _classify(close: np.ndarray, raw: np.ndarray, ref: np.ndarray,
 
 
 def _pairs(idx: np.ndarray, lq: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
-    """계단 위치 ``idx``(시간순) 가운데 PAIR_WINDOW 안에서 log q 가 서로 역수인 짝: (앞 = 이음매, 뒤 = 기업행동)."""
+    """계단 위치 ``idx``(시간순) 가운데 PAIR_WINDOW 안에서 log q 가 서로 역수인 짝: (앞 = 이음매, 뒤 = 기업행동).
+
+    Args:
+        idx: 후보 계단 위치(오름차순).
+        lq: 위치별 log q(길이 ``n``).
+        n: 결과 배열 길이.
+
+    Returns:
+        ``(seam, event)`` — 길이 ``n`` bool 배열 둘. 짝의 앞 위치가 ``seam``, 뒤 위치가 ``event``.
+    """
     seam = np.zeros(n, dtype=bool)
     event = np.zeros(n, dtype=bool)
     for a_i, i in enumerate(idx):
@@ -345,12 +396,29 @@ def _pairs(idx: np.ndarray, lq: np.ndarray, n: int) -> tuple[np.ndarray, np.ndar
 
 
 def _segments(codes: np.ndarray) -> list[tuple[int, int]]:
+    """종목순으로 정렬된 ``codes`` 의 연속 구간 경계.
+
+    Args:
+        codes: 같은 종목이 붙어 있는 종목 코드 배열.
+
+    Returns:
+        종목마다 ``(start, end)`` 반열린 구간 목록.
+    """
     bounds = np.flatnonzero(codes[1:] != codes[:-1]) + 1
     return list(zip(np.r_[0, bounds].tolist(), np.r_[bounds, len(codes)].tolist()))
 
 
 def _shares_asof(codes: np.ndarray, dates: np.ndarray, shares: pd.DataFrame | None) -> np.ndarray:
-    """종목·날짜순 행마다 기준일(date) ≤ 그날인 마지막 상장주식수(없으면 NaN). 같은 기준일이 여럿이면 마지막 행."""
+    """종목·날짜순 행마다 기준일(date) ≤ 그날인 마지막 상장주식수(없으면 NaN). 같은 기준일이 여럿이면 마지막 행.
+
+    Args:
+        codes: 종목·날짜순 작업표의 종목 코드.
+        dates: 같은 행의 ISO 날짜 문자열.
+        shares: ``code``·``date``·``shares_outstanding`` 표(:func:`read_shares`) 또는 ``None``.
+
+    Returns:
+        ``codes`` 와 같은 길이의 float 배열(모르면 NaN).
+    """
     out = np.full(len(codes), np.nan)
     if shares is None or shares.empty:
         return out
@@ -375,10 +443,19 @@ def _shares_asof(codes: np.ndarray, dates: np.ndarray, shares: pd.DataFrame | No
 def _plan(df: pd.DataFrame, shares: pd.DataFrame | None = None) -> pd.DataFrame:
     """종목·날짜순 작업표: 날마다 ``_factor``(그날 앞 이력에 곱할 배수)·``_kind``, 원래 행 위치 ``_row``.
 
-    ``shares``(code, date, shares_outstanding — ``read_shares``)가 있으면 심판 없는 병합 판정에 쓴다."""
+    ``shares``(code, date, shares_outstanding — ``read_shares``)가 있으면 심판 없는 병합 판정에 쓴다.
+
+    Args:
+        df: long-format 가격(code, date, close[, raw_close][, flu_rt][, volume]).
+        shares: 상장주식수 표 또는 ``None``.
+
+    Returns:
+        종목·날짜순 작업표 — ``code``·``date``·``close``·``raw``·``ref``·``volume``·``_row``·``_factor``·``_kind`` 열.
+    """
     n = len(df)
 
     def col(name: str) -> np.ndarray:
+        """``df[name]`` 을 float 배열로(숫자가 아니면 NaN, 열이 없으면 전부 NaN)."""
         if name not in df.columns:
             return np.full(n, np.nan)
         return pd.to_numeric(df[name], errors="coerce").to_numpy(float)
@@ -416,7 +493,14 @@ def _plan(df: pd.DataFrame, shares: pd.DataFrame | None = None) -> pd.DataFrame:
 
 
 def _back_factors(work: pd.DataFrame) -> np.ndarray:
-    """``_factor`` → 행마다 누적 배수 = 같은 종목의 **뒤** 날짜 배수 전부의 곱(표준 back-adjust)."""
+    """``_factor`` → 행마다 누적 배수 = 같은 종목의 **뒤** 날짜 배수 전부의 곱(표준 back-adjust).
+
+    Args:
+        work: :func:`_plan` 이 만든 종목·날짜순 작업표.
+
+    Returns:
+        ``work`` 행 순서의 누적 배수 배열.
+    """
     f = work["_factor"].to_numpy(float)
     out = np.ones(len(f))
     for s, e in _segments(work["code"].to_numpy()):
@@ -426,7 +510,7 @@ def _back_factors(work: pd.DataFrame) -> np.ndarray:
     return out
 
 
-def adjust_prices(df: pd.DataFrame, *, cols=("open", "high", "low", "close"),
+def adjust_prices(df: pd.DataFrame, *, cols: tuple[str, ...] = ("open", "high", "low", "close"),
                   adjust_volume: bool = False, shares: pd.DataFrame | None = None) -> pd.DataFrame:
     """long-format(code,date,OHLC[,volume][,raw_close][,flu_rt]) 가격을 종목별로 백조정해 반환.
 
@@ -434,6 +518,15 @@ def adjust_prices(df: pd.DataFrame, *, cols=("open", "high", "low", "close"),
     (모듈 docstring), 없으면 옛 ±30% 규칙만 쓴다. ``shares``(code, date, shares_outstanding)는 심판 없는
     병합의 심판이다(없으면 그 판정을 건너뛴다). 입력을 변경하지 않고 조정된 사본을 돌려준다.
     `date` 오름차순 정렬을 가정하지 않는다.
+
+    Args:
+        df: long-format 가격.
+        cols: 배수를 곱할 가격 열(없는 열은 건너뛴다).
+        adjust_volume: ``True`` 면 거래량을 배수로 나눈다.
+        shares: 상장주식수 표(:func:`read_shares`) 또는 ``None``.
+
+    Returns:
+        ``df`` 와 같은 행 순서의 사본. ``cols`` 는 float 로 바뀌어 조정된다.
     """
     out = df.copy()
     present = [c for c in cols if c in out.columns]
@@ -460,6 +553,14 @@ def diagnose(df: pd.DataFrame, *, shares: pd.DataFrame | None = None, flagged: b
     kind: seam·seam_cluster(수집 이음매), unreflected(수정주가가 아직 반영 못 한 기업행동), both_off,
     shares_consolidation(심판 없는 병합 — 상장주식수 비), legacy_split(원주가 없는 날의 옛 ±30% 규칙).
     ``flagged=True`` 면 곱하지 않은 미해결 날(``FLAG_KINDS`` — noref_jump: 심판 없이 ×2 넘게 같이 뛰었는데 못 가림)도 낸다.
+
+    Args:
+        df: :func:`adjust_prices` 와 같은 long-format 가격.
+        shares: 상장주식수 표 또는 ``None``.
+        flagged: 미해결 날도 포함할지.
+
+    Returns:
+        ``code``·``date``·``ratio``(소수 셋째 자리 반올림)·``kind`` 열의 DataFrame.
     """
     if df.empty:
         return pd.DataFrame(columns=["code", "date", "ratio", "kind"])
@@ -477,6 +578,15 @@ def diagnose(df: pd.DataFrame, *, shares: pd.DataFrame | None = None, flagged: b
 
 
 def _has_table(con: Any, name: str) -> bool:
+    """DB 에 표 ``name`` 이 있는가(Postgres ``to_regclass``, sqlite ``sqlite_master``).
+
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+        name: 표 이름.
+
+    Returns:
+        있으면 ``True``.
+    """
     from .storage import _is_pg
 
     if _is_pg(con):
@@ -497,6 +607,15 @@ def read_inputs(con: Any, *, cols: str = INPUT_COLS,
     raw_close = ``supply_demand.close``(확정치), 없으면 ``daily_bars_raw.close``. flu_rt 는 키움 행만(네이버 백필은 NULL).
     ``daily_bars_raw`` 가 없는 DB(sqlite)는 ``supply_demand`` 만 본다. ``date_from``/``date_to``(포함)는 비교
     스크립트가 나눠 읽을 때만 쓴다 — 운영 재계산은 종목 전체 이력이 필요하다.
+
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+        cols: ``daily_bars d`` 에서 뽑을 SELECT 열 목록 문자열.
+        date_from: 날짜 하한(포함) 또는 ``None``.
+        date_to: 날짜 상한(포함) 또는 ``None``.
+
+    Returns:
+        ``cols`` + ``raw_close`` + ``flu_rt`` 열의 DataFrame. ``date`` 는 문자열.
     """
     from .storage import _is_pg
 
@@ -538,7 +657,15 @@ def read_inputs(con: Any, *, cols: str = INPUT_COLS,
 
 def read_inputs_by_year(con: Any, *, cols: str = INPUT_COLS) -> pd.DataFrame:
     """``read_inputs`` 를 해마다 나눠 읽어 잇는다 — 세 표 조인 한 문장이 60초를 넘은 적이 있어(리뷰 실측) 문장 하나를
-    짧게 둔다. 날짜 조건이 세 표 모두에 걸려 해마다 1~3초, 전체 약 25초(한 문장 약 36초)."""
+    짧게 둔다. 날짜 조건이 세 표 모두에 걸려 해마다 1~3초, 전체 약 25초(한 문장 약 36초).
+
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+        cols: :func:`read_inputs` 의 ``cols``.
+
+    Returns:
+        연도별 결과를 이어 붙인 DataFrame. ``daily_bars`` 가 비면 한 번에 읽은 (빈) 결과.
+    """
     cur = con.cursor()
     cur.execute("SELECT min(date), max(date) FROM daily_bars")
     lo, hi = cur.fetchone()
@@ -551,7 +678,14 @@ def read_inputs_by_year(con: Any, *, cols: str = INPUT_COLS) -> pd.DataFrame:
 
 def read_shares(con: Any) -> pd.DataFrame | None:
     """``shares_outstanding_history`` → (code, date, shares_outstanding). 같은 기준일의 정정 이력은 knowledge_date 순이라
-    마지막이 가장 늦은 판이다(``_shares_asof`` 가 마지막 행을 쓴다). 표가 없으면 None. 약 7만 행."""
+    마지막이 가장 늦은 판이다(``_shares_asof`` 가 마지막 행을 쓴다). 표가 없으면 None. 약 7만 행.
+
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+
+    Returns:
+        ``code``·``date``(문자열)·``shares_outstanding``(> 0 만) DataFrame, 표가 없으면 ``None``.
+    """
     from .storage import _is_pg
 
     if not _has_table(con, "shares_outstanding_history"):
@@ -580,6 +714,13 @@ def rebuild_adjusted_table(con: Any, *, adjust_volume: bool = False) -> int:
     earlier date for that code) — so this always recomputes from scratch over
     the full table rather than incrementally, and re-upserts every row
     (existing (code,date) rows are overwritten via the natural-key upsert).
+
+    Args:
+        con: Open connection (sqlite3 or psycopg2).
+        adjust_volume: Also divide volume by the adjustment factor.
+
+    Returns:
+        Number of rows upserted.
     """
     from .storage import ADJUSTED_BAR_COLUMNS, upsert_daily_bars_adjusted
 
@@ -593,6 +734,11 @@ def rebuild_adjusted_table(con: Any, *, adjust_volume: bool = False) -> int:
 
 
 def main() -> int:
+    """CLI: 진단 리포트를 출력하거나(기본) ``--rebuild-db`` 로 ``daily_bars_adjusted`` 를 전체 재계산한다.
+
+    Returns:
+        프로세스 종료 코드(항상 0).
+    """
     import argparse
     ap = argparse.ArgumentParser(description="기업행동 조정 진단 리포트 / DB 조정가 테이블 재생성")
     ap.add_argument("--db", default=None)

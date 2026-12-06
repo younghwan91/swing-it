@@ -66,6 +66,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -82,6 +83,9 @@ from swing_it.news.prompt import (
     read_addendum,
     system_with_addendum,
 )
+
+if TYPE_CHECKING:
+    from swing_it.news.judgments_db import JudgeSpec
 
 API = "https://api.anthropic.com"
 REPO = Path(__file__).resolve().parents[3]
@@ -107,6 +111,8 @@ USAGE_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input
 
 
 class BudgetExceeded(RuntimeError):
+    """The cost estimate of what would be submitted exceeds ``--budget-usd``: nothing is submitted."""
+
     pass
 
 
@@ -138,7 +144,15 @@ NON_ATTEMPT_ERROR_TYPES = frozenset(
 
 
 def counts_as_attempt(row: dict) -> bool:
-    """Whether an error row means this pair really got a judgement attempt."""
+    """Whether an error row means this pair really got a judgement attempt.
+
+    Args:
+        row: ``errors.jsonl`` 한 행(``reason``·``detail``).
+
+    Returns:
+        ``errored`` 가 아니면(스키마·missing_result) 항상 True. ``errored`` 는 오류 유형이
+        :data:`NON_ATTEMPT_ERROR_TYPES`(계정 거절)가 아닐 때만 True.
+    """
     if row.get("reason") != "errored":
         return True  # schema / missing_result: the model did answer (or the batch did)
     detail = row.get("detail")
@@ -148,7 +162,15 @@ def counts_as_attempt(row: dict) -> bool:
 
 
 def retry_after_seconds(resp: httpx.Response, default: float) -> float:
-    """`retry-after` in seconds, or `default` when the header is absent or unparsable."""
+    """`retry-after` in seconds, or `default` when the header is absent or unparsable.
+
+    Args:
+        resp: 429 응답.
+        default: 헤더가 없거나 읽을 수 없을 때 쓸 초.
+
+    Returns:
+        대기 초(헤더 값이면 최소 1.0).
+    """
     try:
         return max(float(resp.headers.get("retry-after")), 1.0)
     except (TypeError, ValueError):
@@ -156,7 +178,14 @@ def retry_after_seconds(resp: httpx.Response, default: float) -> float:
 
 
 def custom_id_of(key: str) -> str:
-    """`uuid|code` -> API-safe custom_id (^[a-zA-Z0-9_-]{1,64}$)."""
+    """`uuid|code` -> API-safe custom_id (^[a-zA-Z0-9_-]{1,64}$).
+
+    Args:
+        key: 쌍 키 ``uuid|code``.
+
+    Returns:
+        ``|`` 를 ``_`` 로 바꾼 custom_id.
+    """
     return key.replace("|", "_")
 
 
@@ -165,6 +194,19 @@ def build_request(pair: dict, model: str, addendum: str | None = None, cache_sys
 
     ``cache_system`` 이면 system 을 ``cache_control: ephemeral`` 블록 하나로 보낸다 — 모델이 읽는 텍스트는
     평문 문자열과 같다(입력 해시도 평문으로 계산한다, :func:`request_input_hash`).
+
+    Args:
+        pair: 쌍 행(``key``·``code``·``name``·``title`` 필수, ``market``·``sector``·``body``·``category`` 선택).
+        model: 판정 모델 id.
+        addendum: system 뒤에 붙일 보충. ``None`` 이면 운영 v2 그대로.
+        cache_system: system 을 ``cache_control`` 블록으로 보낼지.
+
+    Returns:
+        Message Batches 요청 ``{"custom_id", "params"}``.
+
+    Raises:
+        KeyError: 필수 필드가 빠졌을 때.
+        ValueError: ``model`` 이 :data:`PRICES` 에 없을 때(:func:`check_model`).
     """
     system, user = build_prompt(
         code=pair["code"],
@@ -192,13 +234,30 @@ def build_request(pair: dict, model: str, addendum: str | None = None, cache_sys
 
 
 def check_model(model: str) -> None:
-    """판정 모델은 :data:`PRICES` 에 있는 것만(= Haiku 5.5). 아니면 ``ValueError`` — 요청을 만들기 전에 막는다."""
+    """판정 모델은 :data:`PRICES` 에 있는 것만(= Haiku 5.5). 아니면 ``ValueError`` — 요청을 만들기 전에 막는다.
+
+    Args:
+        model: 판정 모델 id.
+
+    Raises:
+        ValueError: ``model`` 이 :data:`PRICES` 에 없을 때.
+    """
     if model not in PRICES:
         raise ValueError(f"판정 모델은 {sorted(PRICES)} 만 쓴다, got {model!r}")
 
 
 def request_params(model: str) -> dict:
-    """모델 입력 외 판정 파라미터 — judge 정의(``judges.params``)의 일부."""
+    """모델 입력 외 판정 파라미터 — judge 정의(``judges.params``)의 일부.
+
+    Args:
+        model: 판정 모델 id.
+
+    Returns:
+        ``{"max_tokens", "thinking"}``.
+
+    Raises:
+        ValueError: ``model`` 이 :data:`PRICES` 에 없을 때(:func:`check_model`).
+    """
     check_model(model)
     return {
         "max_tokens": _MAX_OUTPUT_TOKENS,
@@ -209,13 +268,32 @@ def request_params(model: str) -> dict:
     }
 
 
-def judge_spec(model: str, addendum: str | None):
-    """(모델, 보충) → 등록된 judge 정의. 맞는 이름이 없으면 :class:`JudgeCollision`."""
+def judge_spec(model: str, addendum: str | None) -> JudgeSpec:
+    """(모델, 보충) → 등록된 judge 정의. 맞는 이름이 없으면 :class:`JudgeCollision`.
+
+    Args:
+        model: 판정 모델 id.
+        addendum: system 보충. ``None`` 이면 운영 v2 그대로.
+
+    Returns:
+        이 요청 정의에 맞는 judge 정의.
+
+    Raises:
+        JudgeCollision: 맞는 등록 judge 가 없을 때(:func:`~swing_it.news.judgments_db.spec_for_request`).
+        ValueError: ``model`` 이 :data:`PRICES` 에 없을 때.
+    """
     return spec_for_request(model, system_with_addendum(_SYSTEM, addendum), request_params(model))
 
 
 def system_text(params: dict) -> str:
-    """요청의 system 을 평문으로 — 문자열이든 텍스트 블록 목록이든."""
+    """요청의 system 을 평문으로 — 문자열이든 텍스트 블록 목록이든.
+
+    Args:
+        params: 요청의 ``params``.
+
+    Returns:
+        system 평문(텍스트 블록이면 이어 붙인 것).
+    """
     system = params["system"]
     if isinstance(system, str):
         return system
@@ -223,13 +301,29 @@ def system_text(params: dict) -> str:
 
 
 def request_input_hash(req: dict) -> str:
-    """(model, 평문 system, user) 해시 — 캐싱 블록이든 평문이든 같은 값(기존 캐시 행과 호환)."""
+    """(model, 평문 system, user) 해시 — 캐싱 블록이든 평문이든 같은 값(기존 캐시 행과 호환).
+
+    Args:
+        req: :func:`build_request` 가 만든 요청.
+
+    Returns:
+        :func:`~swing_it.news.prompt.judgment_input_hash` 값.
+    """
     p = req["params"]
     return judgment_input_hash(p["model"], system_text(p), p["messages"][0]["content"])
 
 
 def pair_input_hash(pair: dict, model: str, addendum: str | None = None) -> str:
-    """Hash of the exact input `build_request` would send for this pair."""
+    """Hash of the exact input `build_request` would send for this pair.
+
+    Args:
+        pair: 쌍 행.
+        model: 판정 모델 id.
+        addendum: system 보충.
+
+    Returns:
+        :func:`request_input_hash` 값.
+    """
     return request_input_hash(build_request(pair, model, addendum))
 
 
@@ -245,6 +339,15 @@ def cache_row_valid(row: dict, pair: dict, model: str, addendum: str | None = No
     ``cache.get(key, {})`` would otherwise fall into the legacy branch, where
     the absent row hashes to the pair's own current input and every unjudged
     pair reports as judged.
+
+    Args:
+        row: 캐시(``judgments.jsonl``) 행.
+        pair: 쌍 행.
+        model: 판정 모델 id.
+        addendum: system 보충.
+
+    Returns:
+        이 행이 쌍의 현재 입력을 판정한 것이면 True.
     """
     if not row:
         return False
@@ -256,17 +359,43 @@ def cache_row_valid(row: dict, pair: dict, model: str, addendum: str | None = No
 
 
 def _chars(req: dict) -> int:
+    """요청 입력의 글자수(평문 system + 메시지 내용).
+
+    Args:
+        req: 배치 요청.
+
+    Returns:
+        글자수.
+    """
     p = req["params"]
     return len(system_text(p)) + sum(len(m["content"]) for m in p["messages"])
 
 
 def _cached_system(req: dict) -> bool:
+    """요청이 system 을 ``cache_control`` 블록으로 보내는지.
+
+    Args:
+        req: 배치 요청.
+
+    Returns:
+        system 이 블록 목록이고 그중 하나라도 ``cache_control`` 이 있으면 True.
+    """
     system = req["params"]["system"]
     return not isinstance(system, str) and any("cache_control" in b for b in system)
 
 
 def prices_for(model: str) -> tuple[float, float]:
-    """(input, output) 표준 $/M — 배치 할인 전."""
+    """(input, output) 표준 $/M — 배치 할인 전.
+
+    Args:
+        model: 판정 모델 id.
+
+    Returns:
+        ``(입력 $/M, 출력 $/M)``.
+
+    Raises:
+        ValueError: ``model`` 이 :data:`PRICES` 에 없을 때.
+    """
     check_model(model)
     return PRICES[model]
 
@@ -280,6 +409,18 @@ def estimate_cost(
     첫 요청은 캐시 쓰기(1.25×), 나머지는 ``cache_hit_rate`` 만큼 읽기(0.1×)·나머지 쓰기로 친다. 배치는 동시에
     처리돼 캐시 적중이 보장되지 않는다 — 적중률을 낮춰 잡으면 보수적이다. (system 이 모델의 최소 캐시 길이보다
     짧으면 실제로는 캐시되지 않는다 — 운영 v2 평문 system 만으로는 짧다.)
+
+    Args:
+        requests: 배치 요청 목록. 비면 :data:`MODEL` 가격으로 0 을 낸다.
+        chars_per_token: 토큰당 글자수.
+        output_tokens: 요청당 출력 토큰 가정.
+        cache_hit_rate: 첫 요청 뒤 system 캐시 적중률(0~1).
+
+    Returns:
+        ``{"requests", "input_tokens", "cached_system_tokens", "output_tokens", "usd", "is_estimate"}``.
+
+    Raises:
+        ValueError: 모델이 :data:`PRICES` 에 없을 때.
     """
     model = requests[0]["params"]["model"] if requests else MODEL
     in_usd, out_usd = prices_for(model)
@@ -309,12 +450,29 @@ def estimate_cost(
 
 
 def add_usage(total: dict, usage: dict | None) -> None:
+    """결과 하나의 usage 토큰을 합계에 제자리로 더한다(:data:`USAGE_FIELDS` 만, 없으면 0).
+
+    Args:
+        total: 누적 합계(변경된다).
+        usage: 결과의 ``usage`` 또는 ``None``.
+    """
     for k in USAGE_FIELDS:
         total[k] = total.get(k, 0) + int((usage or {}).get(k) or 0)
 
 
 def usage_cost(usage: dict, model: str) -> float:
-    """측정 비용(배치 할인 포함) — 결과 usage 의 토큰 × 모델 가격, 캐시 쓰기 1.25×·읽기 0.1×."""
+    """측정 비용(배치 할인 포함) — 결과 usage 의 토큰 × 모델 가격, 캐시 쓰기 1.25×·읽기 0.1×.
+
+    Args:
+        usage: 토큰 합계(:data:`USAGE_FIELDS` 키).
+        model: 판정 모델 id.
+
+    Returns:
+        측정 금액(USD).
+
+    Raises:
+        ValueError: ``model`` 이 :data:`PRICES` 에 없을 때.
+    """
     in_usd, out_usd = prices_for(model)
     billed_in = (
         usage.get("input_tokens", 0)
@@ -332,27 +490,59 @@ def select_days(pairs: list[dict], spec: str) -> list[dict]:
     no day usable for the universe backtest. Restricting the pairs file to a few
     days first makes those days finish. File order is kept, so the downstream
     sample stays deterministic. A row without ``day`` raises ``KeyError``.
+
+    Args:
+        pairs: 쌍 행(``day`` = ISO 날짜).
+        spec: ``YYYY-MM-DD..YYYY-MM-DD`` 또는 쉼표로 나눈 날짜 목록.
+
+    Returns:
+        ``spec`` 안의 날짜인 쌍(파일 순서 유지).
+
+    Raises:
+        KeyError: ``day`` 가 없는 행이 있을 때.
+        ValueError: ``spec`` 이나 ``day`` 가 ISO 날짜가 아닐 때.
     """
     if ".." in spec:
         lo, hi = (dt.date.fromisoformat(x) for x in spec.split("..", 1))
 
         def wanted(day: dt.date) -> bool:
+            """``lo..hi`` 안(양끝 포함)인지."""
             return lo <= day <= hi
     else:
         days = {dt.date.fromisoformat(x) for x in spec.split(",") if x}
 
         def wanted(day: dt.date) -> bool:
+            """목록에 있는 날짜인지."""
             return day in days
 
     return [p for p in pairs if wanted(dt.date.fromisoformat(p["day"]))]
 
 
 def _stratum(pair: dict, fields: list[str]) -> tuple[str, ...]:
+    """쌍의 층 키 — ``fields`` 값의 문자열 튜플(없는 필드는 ``"None"``).
+
+    Args:
+        pair: 쌍 행.
+        fields: 층을 나눌 필드 이름.
+
+    Returns:
+        층 키.
+    """
     return tuple(str(pair.get(f)) for f in fields)
 
 
 def stratified_sample(pairs: list[dict], n: int, fields: list[str], seed: int) -> list[dict]:
-    """Proportional stratified sample, sorted by key. All pairs if n >= len(pairs)."""
+    """Proportional stratified sample, sorted by key. All pairs if n >= len(pairs).
+
+    Args:
+        pairs: 후보 쌍.
+        n: 표본 크기.
+        fields: 층 필드(최대 나머지 배분).
+        seed: 층 안 무작위 추출 시드.
+
+    Returns:
+        키 순으로 정렬한 표본 — (쌍 집합, n, seed) 가 같으면 파일 순서와 무관하게 같다.
+    """
     ordered = sorted(pairs, key=lambda p: p["key"])
     if n >= len(ordered):
         return ordered
@@ -373,6 +563,50 @@ def stratified_sample(pairs: list[dict], n: int, fields: list[str], seed: int) -
 
 
 class BatchJudge:
+    """표본을 뽑아 Message Batches 로 제출·폴링·수집하는 재개 가능한 판정기.
+
+    Args:
+        client: HTTP 클라이언트.
+        api_key: Anthropic API 키. 없으면 HTTP 호출에서 ``RuntimeError``.
+        model: 판정 모델 id(:data:`PRICES` 에 있어야 한다).
+        cache: 판정 캐시 ``judgments.jsonl``.
+        errors: 오류 파일 ``errors.jsonl``.
+        state: 런 상태 파일 ``<run>.state.json``.
+        budget_usd: 추정 비용 상한.
+        chars_per_token: 추정용 토큰당 글자수.
+        est_output_tokens: 추정용 요청당 출력 토큰.
+        chunk: 배치당 요청 수.
+        addendum: system 보충.
+        cache_system: system 프롬프트 캐싱.
+        cache_hit_rate: 추정용 system 캐시 적중률.
+        prefilter: 판정 전 필터. ``None`` 이면 끔.
+        ledger: 판정 원장(DB). ``None`` 이면 원장에 쓰지 않는다(dry run).
+        sleep: 대기 함수(테스트 주입용).
+        log: 진행 로그 함수.
+
+    Attributes:
+        client: HTTP 클라이언트.
+        api_key: API 키.
+        model: 판정 모델 id.
+        cache: 판정 캐시 경로.
+        errors: 오류 파일 경로.
+        state: 런 상태 파일 경로.
+        budget_usd: 추정 비용 상한.
+        chars_per_token: 토큰당 글자수(``--calibrate`` 가 고친다).
+        est_output_tokens: 요청당 출력 토큰 가정.
+        chunk: 배치당 요청 수.
+        addendum: system 보충.
+        cache_system: system 캐싱 여부.
+        cache_hit_rate: 추정용 캐시 적중률.
+        prefilter: 판정 전 필터.
+        ledger: 판정 원장.
+        sleep: 대기 함수.
+        log: 진행 로그 함수.
+
+    Raises:
+        ValueError: ``model`` 이 :data:`PRICES` 에 없을 때(생성 시).
+    """
+
     def __init__(
         self,
         *,
@@ -414,17 +648,32 @@ class BatchJudge:
     # --- local files ----------------------------------------------------------
 
     def _load_state(self) -> dict:
+        """상태 파일을 읽는다.
+
+        Returns:
+            상태 dict. 파일이 없으면 ``{"batches": []}``.
+        """
         if self.state.exists():
             return json.loads(self.state.read_text())
         return {"batches": []}
 
     def _save_state(self, state: dict) -> None:
+        """상태를 임시 파일에 쓰고 바꿔치기한다(원자적 교체).
+
+        Args:
+            state: 저장할 상태.
+        """
         self.state.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.state.with_suffix(".tmp")
         tmp.write_text(json.dumps(state, indent=1))
         tmp.replace(self.state)
 
     def cached_rows(self) -> dict[str, list[dict]]:
+        """판정 캐시를 키별로 묶어 읽는다.
+
+        Returns:
+            쌍 키 → 캐시 행 목록. 파일이 없으면 빈 dict.
+        """
         out: dict[str, list[dict]] = {}
         if self.cache.exists():
             for line in self.cache.open():
@@ -434,13 +683,37 @@ class BatchJudge:
         return out
 
     def is_cached(self, pair: dict, rows: dict[str, list[dict]]) -> bool:
+        """이 쌍의 현재 입력을 판정한 유효한 캐시 행이 있는지.
+
+        Args:
+            pair: 쌍 행.
+            rows: :meth:`cached_rows` 결과.
+
+        Returns:
+            :func:`cache_row_valid` 인 행이 하나라도 있으면 True.
+        """
         return any(cache_row_valid(r, pair, self.model, self.addendum) for r in rows.get(pair["key"], []))
 
     def _estimate(self, requests: list[dict]) -> dict:
+        """이 판정기 설정으로 :func:`estimate_cost`.
+
+        Args:
+            requests: 배치 요청 목록.
+
+        Returns:
+            :func:`estimate_cost` 결과.
+        """
         return estimate_cost(requests, self.chars_per_token, self.est_output_tokens, self.cache_hit_rate)
 
     def _sibling(self, suffix: str) -> Path:
-        """상태 파일 옆 런 파일: ``<run>.state.json`` → ``<run><suffix>`` (옛 이름 ``x.json`` → ``x<suffix>``)."""
+        """상태 파일 옆 런 파일: ``<run>.state.json`` → ``<run><suffix>`` (옛 이름 ``x.json`` → ``x<suffix>``).
+
+        Args:
+            suffix: 붙일 접미사(예 ``".usage.jsonl"``).
+
+        Returns:
+            같은 디렉터리의 런 파일 경로.
+        """
         name = self.state.name
         base = name[: -len(".state.json")] if name.endswith(".state.json") else self.state.stem
         return self.state.with_name(base + suffix)
@@ -451,6 +724,11 @@ class BatchJudge:
         return self._sibling(".usage.jsonl")
 
     def failure_counts(self) -> Counter[str]:
+        """쌍별 판정 시도 실패 횟수 — 서로 다른 배치만 센다, 계정 거절은 빼고(:func:`counts_as_attempt`).
+
+        Returns:
+            쌍 키 → 실패한 서로 다른 배치 수.
+        """
         if not self.errors.exists():
             return Counter()
         seen = {
@@ -461,6 +739,12 @@ class BatchJudge:
         return Counter(key for key, _ in seen)
 
     def _append(self, path: Path, row: dict) -> None:
+        """JSONL 파일에 한 행을 덧붙인다(디렉터리가 없으면 만든다).
+
+        Args:
+            path: JSONL 파일.
+            row: 덧붙일 행.
+        """
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -468,6 +752,14 @@ class BatchJudge:
     # --- HTTP -----------------------------------------------------------------
 
     def _headers(self) -> dict[str, str]:
+        """Anthropic API 요청 헤더.
+
+        Returns:
+            키·버전·content-type 헤더.
+
+        Raises:
+            RuntimeError: API 키가 없을 때.
+        """
         if not self.api_key:
             raise RuntimeError("ANTHROPIC_API_KEY not set")
         return {
@@ -476,7 +768,21 @@ class BatchJudge:
             "content-type": "application/json",
         }
 
-    def _http(self, method: str, url: str, **kw) -> httpx.Response:
+    def _http(self, method: str, url: str, **kw: Any) -> httpx.Response:
+        """멱등 요청 — 429·5xx 는 지수 대기로 최대 5번 재시도한다(배치 생성에는 쓰지 않는다).
+
+        Args:
+            method: HTTP 메서드.
+            url: 요청 URL.
+            **kw: ``httpx.Client.request`` 에 넘길 인자(``json``·``params`` 등).
+
+        Returns:
+            성공 응답.
+
+        Raises:
+            httpx.HTTPStatusError: 재시도 뒤에도 오류 상태이거나 재시도 대상이 아닌 오류 상태일 때.
+            RuntimeError: API 키가 없을 때.
+        """
         delay = 5.0
         for attempt in range(6):
             resp = self.client.request(method, url, headers=self._headers(), timeout=120.0, **kw)
@@ -489,6 +795,17 @@ class BatchJudge:
         raise AssertionError("unreachable")
 
     def count_tokens(self, req: dict) -> int:
+        """요청 입력 토큰 수를 무료 ``count_tokens`` 엔드포인트로 잰다(``--calibrate``).
+
+        Args:
+            req: 배치 요청.
+
+        Returns:
+            입력 토큰 수.
+
+        Raises:
+            httpx.HTTPStatusError: API 오류.
+        """
         p = req["params"]
         body = {"model": p["model"], "system": p["system"], "messages": p["messages"]}
         return int(
@@ -497,6 +814,7 @@ class BatchJudge:
 
     @property
     def batches_log(self) -> Path:
+        """생성된 배치 id 를 바로 남기는 로그 ``<run>.batches.log``."""
         return self._sibling(".batches.log")
 
     def submit(self, requests: list[dict], keys: dict[str, str], chunk: int) -> str:
@@ -506,6 +824,22 @@ class BatchJudge:
         attempt is recorded in the state (`uncertain_submits`) and in the
         batches log, and `SubmitUncertain` is raised. A rerun lists recent
         batches before submitting that chunk again (`_resolve_uncertain`).
+
+        A 429 is a rejection (nothing created), so it is waited out and retried up to
+        :data:`CREATE_429_RETRIES` times.
+
+        Args:
+            requests: 이 청크의 배치 요청.
+            keys: custom_id → 쌍 키.
+            chunk: 청크 번호.
+
+        Returns:
+            생성된 배치 id.
+
+        Raises:
+            SubmitUncertain: 5xx·전송 오류로 생성 여부를 모를 때.
+            httpx.HTTPStatusError: 그 밖의 4xx(생성 안 됨) 또는 재시도를 다 쓴 429.
+            RuntimeError: API 키가 없을 때.
         """
         attempted_at = dt.datetime.now(dt.UTC).isoformat()
         custom_ids = {r["custom_id"]: keys[r["custom_id"]] for r in requests}
@@ -541,6 +875,14 @@ class BatchJudge:
     def _record_batch(
         self, batch_id: str, chunk: int, custom_ids: dict[str, str], hashes: dict[str, str]
     ) -> None:
+        """생성된 배치를 배치 로그에 먼저, 그다음 상태에 기록하고 그 청크의 불확실 기록을 지운다.
+
+        Args:
+            batch_id: 배치 id.
+            chunk: 청크 번호.
+            custom_ids: custom_id → 쌍 키.
+            hashes: custom_id → 제출한 입력 해시.
+        """
         now = dt.datetime.now(dt.UTC).isoformat()
         # the batch is billable from here: log its id before anything else can fail
         self._append(
@@ -574,6 +916,18 @@ class BatchJudge:
         attempted_at: str,
         error: str,
     ) -> None:
+        """생성 여부를 모르는 시도를 배치 로그·상태(``uncertain_submits``)에 남기고 항상 예외를 던진다.
+
+        Args:
+            chunk: 청크 번호.
+            custom_ids: custom_id → 쌍 키.
+            hashes: custom_id → 입력 해시.
+            attempted_at: 시도 시각(ISO, UTC).
+            error: 오류 설명.
+
+        Raises:
+            SubmitUncertain: 항상 — 후보 배치 목록을 메시지에 담는다.
+        """
         entry = {
             "chunk": chunk,
             "requests": len(custom_ids),
@@ -598,7 +952,15 @@ class BatchJudge:
         raise SubmitUncertain(self._uncertain_message(entry, candidates))
 
     def _candidates(self, entry: dict) -> list[str] | None:
-        """Unknown recent batches that could be this create (None if listing failed)."""
+        """Unknown recent batches that could be this create (None if listing failed).
+
+        Args:
+            entry: ``uncertain_submits`` 항목(``attempted_at``·``requests``).
+
+        Returns:
+            상태에 없고, 시도 시각 − :data:`UNCERTAIN_SKEW` 이후 생성됐고, 요청 수가 같은 배치 id 목록.
+            목록 조회가 실패하면 ``None``.
+        """
         try:
             listed = self._http("GET", f"{API}/v1/messages/batches", params={"limit": 100}).json()
         except (httpx.HTTPError, ValueError) as exc:
@@ -620,6 +982,15 @@ class BatchJudge:
         return out
 
     def _uncertain_message(self, entry: dict, candidates: list[str] | None) -> str:
+        """:class:`SubmitUncertain` 메시지 — 무엇이 실패했고 어떻게 복구하는지.
+
+        Args:
+            entry: ``uncertain_submits`` 항목.
+            candidates: :meth:`_candidates` 결과.
+
+        Returns:
+            메시지 문자열.
+        """
         if candidates is None:
             found = "could not list batches"
         elif candidates:
@@ -635,7 +1006,14 @@ class BatchJudge:
         )
 
     def _resolve_uncertain(self, chunk: int) -> None:
-        """Before resubmitting a chunk whose create was uncertain: refuse if a batch may exist."""
+        """Before resubmitting a chunk whose create was uncertain: refuse if a batch may exist.
+
+        Args:
+            chunk: 다시 제출할 청크 번호.
+
+        Raises:
+            SubmitUncertain: 후보 배치가 있거나 목록 조회에 실패했을 때.
+        """
         entry = next(
             (u for u in self._load_state().get("uncertain_submits", []) if u["chunk"] == chunk),
             None,
@@ -648,7 +1026,15 @@ class BatchJudge:
         self.log(f"chunk {chunk}: no batch from the failed create is listed -- resubmitting")
 
     def adopt_batch(self, batch_id: str) -> None:
-        """Record an existing batch for the uncertain create it belongs to (matched by size)."""
+        """Record an existing batch for the uncertain create it belongs to (matched by size).
+
+        Args:
+            batch_id: 채택할 배치 id.
+
+        Raises:
+            ValueError: 이미 기록된 배치이거나, 요청 수가 맞는 불확실 시도가 정확히 하나가 아닐 때.
+            httpx.HTTPStatusError: 배치 조회 실패.
+        """
         batch = self._http("GET", f"{API}/v1/messages/batches/{batch_id}").json()
         total = sum((batch.get("request_counts") or {}).values())
         state = self._load_state()
@@ -663,6 +1049,19 @@ class BatchJudge:
         self._record_batch(batch_id, u["chunk"], u["custom_ids"], u["input_hashes"])
 
     def wait(self, batch_id: str, first: float = 30.0, cap: float = 600.0) -> dict:
+        """배치가 ``ended`` 가 될 때까지 폴링한다(간격 ×1.5, 상한 ``cap``).
+
+        Args:
+            batch_id: 배치 id.
+            first: 첫 대기 초.
+            cap: 최대 대기 초.
+
+        Returns:
+            끝난 배치 객체.
+
+        Raises:
+            httpx.HTTPStatusError: 조회 실패.
+        """
         delay = first
         while True:
             batch = self._http("GET", f"{API}/v1/messages/batches/{batch_id}").json()
@@ -681,6 +1080,17 @@ class BatchJudge:
         작업 상태(캐시·오류·usage)를 붙이고 배치를 처리 완료로 표시한다. DB 쓰기가 실패하면 예외가 그대로 올라가고
         배치는 미처리로 남는다 — 다시 돌리면 다시 수집한다(파일만 성공한 척하지 않는다).
         원장의 judged_at = 배치 종료 시각(``ended_at`` — 결과를 알 수 있게 된 시각), judged_at_exact TRUE.
+
+        Args:
+            entry: 상태의 배치 항목(``id``·``custom_ids``·``input_hashes``).
+
+        Returns:
+            ``(캐시에 쓴 성공 수, 실패 수)``.
+
+        Raises:
+            Exception: 원장 쓰기(``ledger.record``) 실패를 그대로 올린다(예 ``UnmappedKeys``·DB 오류) —
+                파일·상태는 건드리지 않는다.
+            httpx.HTTPStatusError: 배치 조회·결과 다운로드 실패.
         """
         batch = self.wait(entry["id"])
         text = self._http("GET", batch["results_url"]).text
@@ -699,7 +1109,16 @@ class BatchJudge:
         usage_rows: list[dict] = []
         ledger_rows: list[dict] = []
 
-        def to_ledger(key: str, cid: str, u: dict | None, *, output: dict | None = None, error: str | None = None):
+        def to_ledger(key: str, cid: str, u: dict | None, *, output: dict | None = None, error: str | None = None) -> None:
+            """원장 행 하나를 ``ledger_rows`` 에 쌓는다(입력 해시가 없는 옛 항목은 건너뛴다).
+
+            Args:
+                key: 쌍 키.
+                cid: custom_id.
+                u: 결과 usage 또는 ``None``.
+                output: 판정 결과(v2 필드 + score) — 성공일 때.
+                error: 오류 설명 — 실패일 때.
+            """
             h = hashes.get(cid)
             if h is None:  # 해시 이전 상태 파일 — 무엇을 판정했는지 모르니 원장에 넣지 않는다
                 return
@@ -782,7 +1201,11 @@ class BatchJudge:
         return ok, bad
 
     def _bank_usage(self, summary: dict) -> None:
-        """방금 collect 한 배치의 실제 usage 를 요약에 더한다(측정 금액 포함)."""
+        """방금 collect 한 배치의 실제 usage 를 요약에 더한다(측정 금액 포함).
+
+        Args:
+            summary: 실행 요약(``usage``·``measured_usd`` 가 제자리로 갱신된다).
+        """
         u = getattr(self, "_last_usage", None) or {}
         total = summary.setdefault("usage", {})
         for k, v in u.items():
@@ -800,6 +1223,9 @@ class BatchJudge:
         a pricing surprise): the batches already created are paid for, so their
         results are banked, while the unsubmitted chunks stay unsubmitted and
         the run stays incomplete for a later resume.
+
+        Returns:
+            요약 ``{"resumed", "submitted", "succeeded", "failed", "collect_only", "usage", "measured_usd"}``.
         """
         summary: dict = {
             "resumed": 1,
@@ -838,6 +1264,25 @@ class BatchJudge:
         `max_submit` caps how many chunks this invocation submits (the Batch API
         caps requests in flight at ~100k): the wave is collected, the run stays
         incomplete, and the next invocation submits the next wave.
+
+        Args:
+            pairs: 쌍 행 전체.
+            sample: 표본 크기.
+            stratify: 층 필드.
+            seed: 표본 시드.
+            dry_run: 추정만 하고 제출하지 않는다.
+            calibrate: N 개 표본 요청으로 chars/token 을 잰다(무료 count_tokens).
+            new_run: 끝난 런이 있어도 새 표본을 뽑는다.
+            collect_only: 이미 만든 배치만 수집한다(:meth:`collect_pending`).
+            max_submit: 이번 실행에서 제출할 청크 수 상한.
+
+        Returns:
+            실행 요약(제출·성공·실패 수, 추정, 측정 usage 등).
+
+        Raises:
+            BudgetExceeded: 추정(또는 재개 때 남은 청크 추정)이 예산을 넘을 때.
+            SubmitUncertain: 배치 생성 여부를 모를 때.
+            KeyError: 재개할 저장 표본의 키가 ``pairs`` 에 없을 때.
         """
         summary: dict = {"resumed": 0, "submitted": 0, "succeeded": 0, "failed": 0}
         if collect_only:
@@ -939,6 +1384,24 @@ class BatchJudge:
         *,
         max_submit: int | None = None,
     ) -> dict:
+        """저장된 런의 남은 청크를 제출하고(``max_submit`` 까지) 미처리 배치를 수집한다.
+
+        재개는 오늘의 CLI 플래그가 아니라 저장된 런이 고른 것(보충·캐싱·모델)을 그대로 보낸다.
+
+        Args:
+            run: 상태의 ``run``.
+            by_key: 쌍 키 → 쌍 행.
+            summary: 실행 요약(제자리로 갱신되어 반환된다).
+            max_submit: 이번 실행에서 제출할 청크 수 상한.
+
+        Returns:
+            갱신된 ``summary``(``chunks_left`` 포함).
+
+        Raises:
+            KeyError: 저장 표본의 키가 ``by_key`` 에 없을 때.
+            BudgetExceeded: 남은 청크 추정이 현재 예산을 넘을 때.
+            SubmitUncertain: 배치 생성 여부를 모를 때.
+        """
         submitted = {b["chunk"] for b in self._load_state()["batches"]}
         remaining: list[tuple[int, list[str], list[dict]]] = []
         for i, chunk_keys in enumerate(run["chunks"]):
@@ -993,6 +1456,11 @@ class BatchJudge:
 
 
 def _api_key() -> str | None:
+    """``ANTHROPIC_API_KEY`` 환경변수, 없으면 ``../quant-airflow/.env`` 의 같은 줄. 키는 찍지 않는다.
+
+    Returns:
+        API 키 또는 ``None``.
+    """
     if key := os.environ.get("ANTHROPIC_API_KEY"):
         return key
     env = REPO.parent / "quant-airflow" / ".env"
@@ -1006,11 +1474,28 @@ def _api_key() -> str | None:
 def api_key_for(
     dry_run: bool, calibrate: int, lookup: Callable[[], str | None] = _api_key
 ) -> str | None:
-    """A dry run gets the key only for --calibrate (free count_tokens); it never creates batches."""
+    """A dry run gets the key only for --calibrate (free count_tokens); it never creates batches.
+
+    Args:
+        dry_run: ``--dry-run`` 여부.
+        calibrate: ``--calibrate`` 요청 수.
+        lookup: 키 조회 함수(테스트 주입용).
+
+    Returns:
+        API 키, 또는 키가 필요 없는 dry run 이면 ``None``.
+    """
     return lookup() if (not dry_run or calibrate) else None
 
 
 def main(argv: list[str] | None = None) -> None:
+    """CLI 진입점 — 인자를 읽어 :class:`BatchJudge` 를 돌리고 요약 JSON 을 표준 출력에 찍는다.
+
+    Args:
+        argv: 명령행 인자. ``None`` 이면 ``sys.argv[1:]``.
+
+    Raises:
+        SystemExit: 인자 오류, 모르는 모델, 예산 초과·불확실 생성(``ABORT: ...``).
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--pairs", type=Path)
     ap.add_argument("--budget-usd", type=float)

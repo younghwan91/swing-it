@@ -19,6 +19,12 @@ def smart_money_net(sd: pd.DataFrame) -> pd.DataFrame:
     """외국인+기관 순매수 수량 패널(날짜×종목). 어느 한쪽이 NULL 이면 NaN.
 
     ``sd`` 는 ``code``·``date``·``foreign_``·``institution`` 열을 가진 정문 결과.
+
+    Args:
+        sd: :func:`swing_it.storage.read_supply_demand` 결과((code, date) 가 유일한 롱 프레임).
+
+    Returns:
+        날짜(datetime, 정렬) × 종목 와이드 패널. 값은 외국인+기관 순매수 수량(주).
     """
     df = sd[["code", "date", "foreign_", "institution"]].copy()
     df["date"] = pd.to_datetime(df["date"])
@@ -29,6 +35,14 @@ def smart_money_net(sd: pd.DataFrame) -> pd.DataFrame:
 
 
 def net_to_volume(net: pd.DataFrame, volume: pd.DataFrame) -> pd.DataFrame:
-    """순매수 수량 / 같은 날 거래량. 거래량 0·결측이면 NaN. 두 패널은 같은 축으로 정렬해 넣는다."""
+    """순매수 수량 / 같은 날 거래량. 거래량 0·결측이면 NaN. 두 패널은 같은 축으로 정렬해 넣는다.
+
+    Args:
+        net: :func:`smart_money_net` 결과(날짜×종목).
+        volume: 같은 날짜×종목 거래량 패널. ``net`` 의 축으로 reindex 한다.
+
+    Returns:
+        ``net`` 과 같은 모양의 비율 패널.
+    """
     vol = volume.reindex_like(net)
     return net / vol.where(vol > 0)

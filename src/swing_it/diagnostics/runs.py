@@ -25,18 +25,37 @@ __all__ = ["record_gate_run"]
 
 
 def _scalars(d: dict[str, Any]) -> dict[str, Any]:
+    """스칼라(bool·int·float·str·None) 값만 남긴다.
+
+    Args:
+        d: 결과 dict.
+
+    Returns:
+        스칼라 값만 담은 dict.
+    """
     return {k: v for k, v in d.items() if isinstance(v, (bool, int, float, str, type(None)))}
 
 
 def record_gate_run(
     label: str,
-    config: dict,
+    config: dict[str, Any],
     *,
     entry_range: tuple[str | None, str | None],
     result: dict[str, Any],
     logs_dir: Path | str | None = None,
 ) -> str | None:
-    """기록한 run_id, 기록 조건이 아니면(simnode 아님·git 체크아웃 아님) ``None``."""
+    """기록한 run_id, 기록 조건이 아니면(simnode 아님·git 체크아웃 아님) ``None``.
+
+    Args:
+        label: 실행 라벨(``research/runs/<label>``).
+        config: 게이트 config. 시행 원장 지문에도 쓰인다.
+        entry_range: 진입일 범위(lo, hi). 둘 다 있어야 데이터 범위를 적는다.
+        result: 결과 dict. 스칼라 값만 기록한다.
+        logs_dir: 시행 원장 폴더. ``None`` 이면 ``research/logs``.
+
+    Returns:
+        기록한 run_id. simnode 가 아니거나 git 체크아웃이 아니면 ``None``.
+    """
     if socket.gethostname() != BACKTEST_HOST:
         return None
     repo = _trials._repo_root()  # 테스트가 monkeypatch 하는 같은 함수 — 원장과 같은 레포를 본다

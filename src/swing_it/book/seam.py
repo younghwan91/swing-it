@@ -34,6 +34,20 @@ def seam_guard(
       두 날 모두 값이 있는 첫 원천 하나로 ρ_raw 를 낸다(원천을 섞지 않는다). 없으면 판정 불가로 두고 셀을 남긴다.
     - ``events`` 는 (code, date) — 종류 불문. 열 d⁻ < date ≤ d 인 사건이 있으면 셀 (i, d) 는 설명된 것으로 남긴다.
     - close 는 이음매 날의 수정 비를 걷어내 이어 붙인다(그 날 수익 0 과 같다) — 수준을 쓰는 모멘텀용.
+
+    Args:
+        codes: 패널 종목 축(행 순서).
+        dates: 패널 날짜 축(열 순서).
+        ret: 수정 일수익 ``code × date``.
+        close: 수정 종가 ``code × date``.
+        raw_sources: 우선순위 순 원 종가 패널들(같은 좌표).
+        events: ``code``·``date`` 열의 기업 사건 표.
+        thr: |ρ_adj/ρ_raw − 1| 이음매 문턱.
+        secondary_min_abs_ret: 두 번째 이후 원천 근거의 셀을 이음매로 볼 |수정 수익| 하한. ``None`` 은 PO-2 동작.
+
+    Returns:
+        ``(ret_f, close_f, seam, info)`` — 이음매 셀을 NaN 으로 바꾼 수익, 이음매 비를 걷어낸 종가,
+        이음매 불리언 마스크, 개수·상위 날짜·종목·원천별 집계를 담은 보고 사전.
     """
     ret = np.asarray(ret, dtype=np.float64)
     N, T = ret.shape

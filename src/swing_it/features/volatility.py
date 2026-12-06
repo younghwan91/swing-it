@@ -72,6 +72,12 @@ def lowvol_signal_panel(
     Feed the result to :func:`swing_it.strategies.lowvol.lowvol_backtest` (or, as
     a precomputed ``signal_panel``, to any cross-sectional wrapper).
 
+    Args:
+        prices: Long rows with ``code``, ``date`` and ``close_col`` (see
+            :func:`realized_vol_panel`).
+        window: Trailing window in trading days.
+        close_col: Close-price column name.
+
     Returns:
         Long ``code``/``date``/``signal`` DataFrame where ``signal = -vol``.
     """

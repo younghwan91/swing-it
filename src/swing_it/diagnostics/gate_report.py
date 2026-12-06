@@ -16,6 +16,7 @@ research/ 로부터 아무것도 import 하지 않는다.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -52,7 +53,7 @@ __all__ = [
 NAN = float("nan")
 
 
-def _cost_edge_dies(cost_curve: Mapping | Sequence) -> float | None:
+def _cost_edge_dies(cost_curve: Mapping[float, float] | Sequence[tuple[float, float]]) -> float | None:
     """엣지가 죽는 비용 — 기대값 R 이 처음으로 ≤0 이 되는 최소 비용.
 
     반환값 셋을 구분한다: 비용(죽는 지점) · ``None``(전 구간 생존) ·
@@ -60,6 +61,12 @@ def _cost_edge_dies(cost_curve: Mapping | Sequence) -> float | None:
     빈 표본이 "생존" 으로 보고된다.
 
     ``cost_curve``: {비용: 기대값R} 매핑 또는 (비용, 기대값R) 시퀀스. 비용 오름차순으로 검사.
+
+    Args:
+        cost_curve: {비용: 기대값R} 매핑 또는 (비용, 기대값R) 시퀀스.
+
+    Returns:
+        기대값 R 이 처음 ≤0 인 비용, 유효 관측이 모두 >0 이면 ``None``, 유효 관측이 없으면 ``nan``.
     """
     items = sorted(cost_curve.items()) if isinstance(cost_curve, Mapping) else sorted(cost_curve)
     seen = False
@@ -79,14 +86,14 @@ def gate_report(
     oos_R: np.ndarray,
     *,
     n_trials: int | None = None,
-    fold_expectancies: Sequence | None = None,
+    fold_expectancies: Sequence[float] | None = None,
     entry: np.ndarray | None = None,
     monster_k: int = 5,
-    cost_curve: Mapping | Sequence | None = None,
+    cost_curve: Mapping[float, float] | Sequence[tuple[float, float]] | None = None,
     n_boot: int = 2000,
     seed: int = 0,
     ci: float = 0.95,
-) -> dict:
+) -> dict[str, Any]:
     """배포 준비도 신호를 구조화된 dict 로 보고한다 — PASS/FAIL 없음, 임계값 없음.
 
     이 함수는 REPORTER 다. bool 판정 키를 담지 않으며 임계값을 하드코딩하지 않는다.
@@ -102,7 +109,9 @@ def gate_report(
         entry: 진입일 배열(옵션) — 최장 연패를 시간순으로 계산할 때 사용.
         monster_k: 괴물 의존도 상위 k.
         cost_curve: {비용: 기대값R} 매핑/시퀀스(옵션) — 엣지가 죽는 비용 보고.
-        n_boot, seed, ci: 기대값 부트스트랩 신뢰구간 파라미터.
+        n_boot: 기대값 부트스트랩 신뢰구간 파라미터 — 재표집 횟수.
+        seed: 기대값 부트스트랩 신뢰구간 파라미터 — 난수 시드.
+        ci: 기대값 부트스트랩 신뢰구간 파라미터 — 신뢰수준.
 
     Returns:
         dict: n, expectancy_R, expectancy_ci=(lo, hi), monster_share, max_loss_streak,

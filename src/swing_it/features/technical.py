@@ -15,16 +15,41 @@ import pandas as pd
 
 def moving_average(close: pd.DataFrame, window: int, *, min_periods: "int | None" = None) -> pd.DataFrame:
     """단순 이동평균. 기본은 창이 꽉 찬 날부터(``min_periods=window``) — 상장 직후 짧은 이력으로
-    "추세 위" 가 켜지지 않게."""
+    "추세 위" 가 켜지지 않게.
+
+    Args:
+        close: 날짜×종목 분할조정 종가 패널.
+        window: 이동평균 창(거래일).
+        min_periods: 값이 나오는 최소 관측 수. ``None``(또는 0)이면 ``window``.
+
+    Returns:
+        ``close`` 와 같은 모양의 이동평균 패널.
+    """
     return close.rolling(window, min_periods=min_periods or window).mean()
 
 
 def simple_return(close: pd.DataFrame, periods: int = 1) -> pd.DataFrame:
-    """``periods`` 거래일 단순수익률. 직전 값이 0·결측이면 NaN."""
+    """``periods`` 거래일 단순수익률. 직전 값이 0·결측이면 NaN.
+
+    Args:
+        close: 날짜×종목 분할조정 종가 패널.
+        periods: 수익률을 재는 거래일 간격.
+
+    Returns:
+        ``close`` 와 같은 모양의 수익률 패널.
+    """
     prev = close.shift(periods)
     return (close / prev.where(prev > 0)) - 1.0
 
 
 def average_trade_value(trade_value: pd.DataFrame, window: int = 20) -> pd.DataFrame:
-    """창 평균 거래대금(입력 단위 그대로 — daily_bars 는 백만원). 창이 다 차야 값이 있다."""
+    """창 평균 거래대금(입력 단위 그대로 — daily_bars 는 백만원). 창이 다 차야 값이 있다.
+
+    Args:
+        trade_value: 날짜×종목 거래대금 패널.
+        window: 평균 창(거래일).
+
+    Returns:
+        ``trade_value`` 와 같은 모양의 평균 거래대금 패널.
+    """
     return trade_value.rolling(window, min_periods=window).mean()

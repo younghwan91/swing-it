@@ -20,6 +20,8 @@ conviction_analysis / hold_curve 를 print 기반에서 구조화된 dict 반환
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 NAN = float("nan")
@@ -29,6 +31,13 @@ def r_multiples(ret: np.ndarray, stop: float) -> np.ndarray:
     """개별 트레이드 수익 → R-멀티플(÷진입시 리스크). 손절=−1R 근처, 큰 승자=고R.
 
     ``stop`` 은 진입시 하드손절 폭(양수 소수, 예: 0.10=10%). 유한값만 남긴다.
+
+    Args:
+        ret: 트레이드별 수익(소수).
+        stop: 진입시 하드손절 폭(양수 소수).
+
+    Returns:
+        유한한 수익만 ``stop`` 으로 나눈 R-멀티플 배열.
     """
     r = np.asarray(ret, float)
     r = r[np.isfinite(r)]
@@ -40,14 +49,21 @@ def dist_shape(
     *,
     left_tail: float = -0.9,
     right_tails: tuple[float, ...] = (3.0, 5.0, 10.0),
-) -> dict:
+) -> dict[str, Any]:
     """개별표본 R-분포의 '모양' — 왼꼬리 절단·오른꼬리 두께·기대값(R). 복리 없음.
 
-    반환 dict:
+    Args:
+        R: 트레이드별 R-멀티플(유한값만 쓴다).
+        left_tail: 왼꼬리 경계(R). 이 값 이하의 질량 비중을 잰다.
+        right_tails: 오른꼬리 경계들(R).
+
+    Returns:
+        반환 dict:
         n, expectancy_R(기대값), win_rate(승률), payoff(손익비), skew(왜도),
         left_tail_share(≤left_tail 질량 비중 — 리스크가 −1R에 절단되면 건강),
         avg_loss_R(평균 패), pos_mass(양수익 총질량),
         right_tail: {thr: {"freq": 빈도, "share": 양수익질량 중 점유}} — 오른꼬리 두께.
+        표본이 비면 n=0 과 NaN 값들(``left_tail`` 은 그대로 싣는다).
     """
     R = np.asarray(R, float)
     R = R[np.isfinite(R)]
@@ -86,15 +102,24 @@ def selection_curve(
     fracs: tuple[float, ...] = (1.00, 0.50, 0.30, 0.10),
     tail: float = 3.0,
     min_n: int = 5,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """**선별 곡선** — 확신 피처 상위 X%만 잡으면 R-분포가 오른쪽으로 굽나(a-priori).
 
     전부 잡음(frac=1.0) → 선별(상위%)로 갈수록 기대값R·오른꼬리 빈도가 오르면
     '선별이 분포를 굽힌다' = 진입시점에 알 수 있는 알파. 평균 백테스트가 희석한 그것.
 
     ``feature`` 는 진입시점 확신 신호(예: 모멘텀 강도). 강한 순으로 정렬해 상위 k개.
-    각 fraction 마다 dict 반환: frac, n, expectancy_R, win_rate, tail_freq(≥tail 빈도),
-    tail_share(양수익 중 ≥tail 점유), payoff.
+
+    Args:
+        R: 트레이드별 R-멀티플.
+        feature: ``R`` 과 같은 순서의 진입시점 확신 신호.
+        fracs: 잡을 상위 비율들.
+        tail: 오른꼬리 경계(R).
+        min_n: 비율마다 잡는 최소 트레이드 수(전체 수를 넘지 않는다).
+
+    Returns:
+        각 fraction 마다 dict 반환: frac, n, expectancy_R, win_rate, tail_freq(≥tail 빈도),
+        tail_share(양수익 중 ≥tail 점유), payoff.
     """
     R = np.asarray(R, float)
     feature = np.asarray(feature, float)
@@ -129,7 +154,7 @@ def conviction_analysis(
     nq: int = 5,
     tail: float = 3.0,
     min_per_q: int = 5,
-) -> dict:
+) -> dict[str, Any]:
     """확신 신호(feature) 분위별 R-기대값 — TRAIN/OOS 각각. a-priori 예측력(과최적 방지).
 
     진입일(``entry``, ISO 문자열 또는 비교가능 배열) < ``train_hi`` 를 TRAIN 으로 분리.
@@ -138,8 +163,18 @@ def conviction_analysis(
     아니면 불안정(꼬리는 대체로 운). 이 verdict 는 서술적 분석 라벨이지
     배포 PASS/FAIL 이 아니다.
 
-    반환: {nq, train: [분위 dict...], oos: [...], train_monotonic, oos_monotonic, verdict}.
-    표본이 nq*min_per_q 미만이면 해당 그룹은 None.
+    Args:
+        feature: 진입시점 확신 신호.
+        R: ``feature`` 와 같은 순서의 R-멀티플.
+        entry: 진입일(ISO 문자열 또는 ``train_hi`` 와 비교 가능한 배열).
+        train_hi: TRAIN 의 상한(이 값 미만이 TRAIN).
+        nq: 분위 수.
+        tail: 오른꼬리 경계(R).
+        min_per_q: 분위당 최소 표본 수.
+
+    Returns:
+        반환: {nq, train: [분위 dict...], oos: [...], train_monotonic, oos_monotonic, verdict}.
+        표본이 nq*min_per_q 미만이면 해당 그룹은 None. 둘 중 하나라도 None 이면 단조성·verdict 도 None.
     """
     feature = np.asarray(feature)
     R = np.asarray(R, float)
@@ -173,20 +208,27 @@ def conviction_analysis(
 
 
 def hold_curve(
-    results: dict,
+    results: dict[Any, dict[str, Any]],
     *,
     right_tails: tuple[float, ...] = (3.0, 5.0),
     top_frac: float = 0.10,
     time_reason: int = 0,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """보유상한 스윕 — 더 오래 타면 오른꼬리가 두꺼워지나(승자 태우기). R-분포 모양.
 
     이 모듈은 시뮬레이터를 모른다 — 호출자가 각 hold 값에 대해 시뮬을 돌린 결과를
     ``results = {hold: {"R": R배열, "reason": 청산사유배열(옵션)}}`` 로 넘긴다
     (이미 OOS 등으로 필터된 배열). 라이브러리 경계 유지.
 
-    각 hold 마다 dict: hold, expectancy_R, top_share(양수익 중 상위 top_frac 점유),
-    freq_ge_{thr}R, (reason 있으면) time_exit_share(reason==time_reason 비중).
+    Args:
+        results: ``{hold: {"R": R배열, "reason": 청산사유배열(옵션)}}``.
+        right_tails: 오른꼬리 경계들(R).
+        top_frac: 상위 점유를 잴 트레이드 비율.
+        time_reason: 시간 청산을 뜻하는 사유 코드.
+
+    Returns:
+        hold 오름차순으로, 각 hold 마다 dict: hold, expectancy_R, top_share(양수익 중 상위 top_frac 점유),
+        freq_ge_{thr}R, (reason 있으면) time_exit_share(reason==time_reason 비중).
     """
     rows: list[dict] = []
     for h in sorted(results):

@@ -17,7 +17,13 @@ import os
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    import numpy as np
+    import pandas as pd
 
 _PG_PREFIXES = ("postgresql://", "postgres://")
 #: daily_bars.date 를 문자열로 바꾼 모양 — market_cap_asof_bulk 의 정확 일치 조인 키.
@@ -34,6 +40,9 @@ def load_env_db() -> str:
 
     값을 ``os.environ`` 에 되실어 이후 ``db_default()`` 와 하위 프로세스가 본다.
     설정된 게 없으면 ``""``.
+
+    Returns:
+        KR_QUANT_DB 값(환경 변수 우선, 없으면 CWD ``.env``). 둘 다 없으면 ``""``.
     """
     v = os.environ.get("KR_QUANT_DB")
     if v:
@@ -56,6 +65,9 @@ def db_default() -> str:
     ``.env``/``export KR_QUANT_DB=postgresql://...``) instead of passing
     ``--db`` on every command. ``.env`` 을 스스로 읽지는 않는다 — :func:`load_env_db`
     를 명시적으로 부른 호출자만 그 경로를 탄다.
+
+    Returns:
+        ``KR_QUANT_DB`` DSN, or the local sqlite path from :func:`default_db_path` as a string.
     """
     return os.environ.get("KR_QUANT_DB") or str(default_db_path())
 
@@ -243,7 +255,11 @@ CREATE TABLE IF NOT EXISTS delisted_stocks (
 
 
 def default_db_path() -> Path:
-    """Default DB location: ``<repo>/data/swing_it.db`` (gitignored)."""
+    """Default DB location: ``<repo>/data/swing_it.db`` (gitignored).
+
+    Returns:
+        Absolute path of the local sqlite file (it may not exist yet).
+    """
     return Path(__file__).resolve().parents[2] / "data" / "swing_it.db"
 
 
@@ -253,6 +269,16 @@ def connect(db_path: str | Path | None = None) -> Any:
     ``db_path`` starting with ``postgresql://``/``postgres://`` opens Postgres
     (e.g. TimescaleDB) via psycopg2. Anything else is treated as a sqlite file
     path (default: ``<repo>/data/swing_it.db``, dirs created as needed).
+
+    Args:
+        db_path: Postgres DSN, sqlite file path, or ``None`` for :func:`default_db_path`.
+
+    Returns:
+        A psycopg2 connection for a DSN; otherwise a ``sqlite3.Connection`` with
+        ``sqlite3.Row`` rows and the schema applied by :func:`init_db`.
+
+    Raises:
+        ImportError: A Postgres DSN was given but psycopg2 is not installed.
     """
     if isinstance(db_path, str) and db_path.startswith(_PG_PREFIXES):
         import psycopg2  # noqa: PLC0415 — optional dep, only needed for this path
@@ -284,7 +310,11 @@ _SQLITE_ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
 
 
 def _add_missing_columns(con: sqlite3.Connection) -> None:
-    """기존 파일에 빠진 컬럼을 채운다. 새 파일에는 no-op."""
+    """기존 파일에 빠진 컬럼을 채운다. 새 파일에는 no-op.
+
+    Args:
+        con: 로컬 sqlite 연결. :data:`_SQLITE_ADDED_COLUMNS` 의 컬럼을 ``ALTER TABLE`` 로 붙이고 커밋한다.
+    """
     for table, cols in _SQLITE_ADDED_COLUMNS.items():
         have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}  # noqa: S608 — 모듈 상수
         if not have:
@@ -296,12 +326,27 @@ def _add_missing_columns(con: sqlite3.Connection) -> None:
 
 
 def init_db(con: sqlite3.Connection) -> None:
+    """Apply the sqlite schema: add late columns to old files, then run :data:`SCHEMA`.
+
+    Postgres schema is provisioned by quant-airflow, so this is sqlite-only.
+
+    Args:
+        con: Local sqlite connection. Committed on return.
+    """
     _add_missing_columns(con)
     con.executescript(SCHEMA)
     con.commit()
 
 
 def _is_pg(con: Any) -> bool:
+    """Whether ``con`` is a Postgres connection (anything that is not ``sqlite3.Connection``).
+
+    Args:
+        con: Open DB connection.
+
+    Returns:
+        ``True`` for psycopg2 (``%s`` placeholders), ``False`` for sqlite (``?``).
+    """
     return not isinstance(con, sqlite3.Connection)
 
 
@@ -325,6 +370,21 @@ def _upsert(
     *,
     pk_cols: tuple[str, ...] = ("code", "date"),
 ) -> int:
+    """Upsert ``records`` into ``table`` — ``execute_values`` on Postgres, ``INSERT OR REPLACE`` on sqlite.
+
+    Args:
+        con: Open connection (sqlite3 or psycopg2). Committed on success.
+        table: Target table name (module constant, not user input).
+        cols: Column names, in the order of each record tuple.
+        records: Row tuples to write.
+        pk_cols: Conflict key for the Postgres ``ON CONFLICT`` clause.
+
+    Returns:
+        Number of records written (0 when ``records`` is empty).
+
+    Raises:
+        Exception: Any Postgres driver error is re-raised after ``con.rollback()``.
+    """
     if not records:
         return 0
     if _is_pg(con):
@@ -363,7 +423,15 @@ ADJUSTED_BAR_COLUMNS: list[str] = [*DAILY_BAR_COLUMNS, "source"]
 
 
 def upsert_daily_bars_adjusted(con: Any, records: list[tuple]) -> int:
-    """Insert/replace daily_bars_adjusted rows (tuples ordered by ADJUSTED_BAR_COLUMNS)."""
+    """Insert/replace daily_bars_adjusted rows (tuples ordered by ADJUSTED_BAR_COLUMNS).
+
+    Args:
+        con: Open connection (sqlite3 or psycopg2).
+        records: Row tuples ordered by :data:`ADJUSTED_BAR_COLUMNS`.
+
+    Returns:
+        Number of rows written.
+    """
     return _upsert(con, "daily_bars_adjusted", ADJUSTED_BAR_COLUMNS, records)
 
 
@@ -374,7 +442,7 @@ _EARNINGS_READ_COLS = (
 
 
 def read_earnings(con: Any, *, asof: str | None = None, cols: "tuple[str, ...] | None" = None,
-                  all_versions: bool = False, until: str | None = None):
+                  all_versions: bool = False, until: str | None = None) -> pd.DataFrame:
     """Earnings as a long frame with **one row per (code, period)** — as-of ``asof``.
 
     ``earnings`` is versioned: a DART restatement lands as a new row keyed by
@@ -403,7 +471,12 @@ def read_earnings(con: Any, *, asof: str | None = None, cols: "tuple[str, ...] |
             ``asof`` 없이 접어서 쓰면(기본값) 최신 정정본이 과거 날짜 셀에 들어가
             조용한 룩어헤드가 된다 — 터지지 않고 성과만 좋아지는 종류다.
 
-    Returns a pandas DataFrame.
+    Returns:
+        A pandas DataFrame with ``cols`` — one row per (code, period), or every
+        version when ``all_versions``.
+
+    Raises:
+        ValueError: ``until`` without ``all_versions``, or ``all_versions`` together with ``asof``.
     """
     import pandas as pd
 
@@ -439,10 +512,17 @@ def read_earnings(con: Any, *, asof: str | None = None, cols: "tuple[str, ...] |
     return pd.read_sql_query(sql, con, params=params or None)
 
 
-def read_periodic_filings(con: Any, until: str):
+def read_periodic_filings(con: Any, until: str) -> pd.DataFrame:
     """(code, period)별 정기보고서 첫 접수일 — 긴 형식 code·period·per. ``until`` 이하만 읽는다.
 
     실적을 쓸 수 있는 첫날을 정하는 재료다(:mod:`swing_it.features.earnings_asof`).
+
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+        until: 접수일(``rcept_dt``) 상한(포함).
+
+    Returns:
+        ``code``·``period``·``per``(그 분기 ``kind='periodic'`` 공시의 최초 ``rcept_dt``) 열의 DataFrame.
     """
     import pandas as pd
 
@@ -459,7 +539,7 @@ _PRICE_READ_COLS = ("code", "date", "open", "high", "low", "close", "volume", "t
 
 
 def read_prices(con: Any, *, cols: "tuple[str, ...] | None" = None,
-                table: str = PRICE_TABLE, require_delisted: bool = True, end: "str | None" = None):
+                table: str = PRICE_TABLE, require_delisted: bool = True, end: "str | None" = None) -> pd.DataFrame:
     """백테스트용 가격 패널 — **상장폐지 종목 포함**을 로딩 시점에 검사한다.
 
     생존편향은 "가장 큰 숨은 인플레이터"인데(GUARDRAILS §3), 검증 스택은 넘겨받은
@@ -484,7 +564,13 @@ def read_prices(con: Any, *, cols: "tuple[str, ...] | None" = None,
 
     ``volume`` 은 수정주가 표에서도 **조정되지 않는다**. 분할 앞뒤로 이어지지 않으니 ADV 는 ``trade_value`` 만 쓴다.
 
-    Returns: pandas DataFrame. ``end`` 를 주면 (code, date) 순서다. ``None`` 이면 표 전체라 정렬을 걸지 않는다(순서 보장 없음).
+    Returns:
+        pandas DataFrame. ``end`` 를 주면 (code, date) 순서다. ``None`` 이면 표 전체라 정렬을 걸지 않는다(순서 보장 없음).
+
+    Raises:
+        CheckError: ``end`` 가 애프터마켓 오염 시작일(2026-09-14) 이상일 때(:func:`~swing_it.pipeline.checks.check_price_end`).
+        AssertionError: ``require_delisted`` 인데 결과에 폐지 종목이 없거나, ``code`` 를 뽑지 않았거나,
+            폐지 백필이 없는 표를 읽을 때(:func:`_assert_universe_has_delisted`).
     """
     import pandas as pd
 
@@ -501,10 +587,25 @@ def read_prices(con: Any, *, cols: "tuple[str, ...] | None" = None,
     return df
 
 
-def read_seam_sources(con: Any, codes, dates, end: str):
+def read_seam_sources(con: Any, codes: Sequence[str] | np.ndarray, dates: pd.DatetimeIndex,
+                      end: str) -> tuple[list[np.ndarray], pd.DataFrame]:
     """이음매 가드 재료 — ``([daily_bars_raw 종가, supply_demand 종가(절댓값)], corporate_actions 사건)``. 모두 [dates[0], end], 패널 좌표(code × date).
 
     원주가는 대조에만 쓴다. 폐지 백필이 없는 표라 유니버스로 쓰지 않는다(:func:`read_prices` 의 가드).
+
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+        codes: 패널 종목 축(행 순서).
+        dates: 패널 날짜 축(열 순서). 조회 시작일은 ``dates[0]`` 이다.
+        end: 조회 상한(포함, ``YYYY-MM-DD``).
+
+    Returns:
+        ``(arrays, events)`` — ``arrays`` 는 ``[daily_bars_raw 종가, supply_demand |종가|]`` 두 개의
+        ``(len(codes), len(dates))`` float 배열(없는 칸은 NaN), ``events`` 는 ``code``·``date`` 열의
+        corporate_actions DataFrame.
+
+    Raises:
+        AssertionError: DB 가 ``end`` 뒤 날짜의 행을 돌려줬을 때.
     """
     import numpy as np
     import pandas as pd
@@ -554,7 +655,7 @@ def read_supply_demand(con: Any, *, cols: "tuple[str, ...] | None" = None,
                        start: "str | None" = None, end: "str | None" = None,
                        sources: "tuple[str, ...] | None" = None,
                        require_delisted: bool = True,
-                       allow_individual_survivorship: bool = False):
+                       allow_individual_survivorship: bool = False) -> pd.DataFrame:
     """수급 패널 정문 — 가격의 :func:`read_prices` 에 대응하는 자리.
 
     이 테이블에는 오랫동안 정문이 없었다. 그래서 소비자들이 ``supply_demand JOIN
@@ -575,6 +676,7 @@ def read_supply_demand(con: Any, *, cols: "tuple[str, ...] | None" = None,
             :data:`INSTITUTION_DETAIL_COLS` 를 붙여 요청한다.
         start: 조회 시작일(``YYYY-MM-DD``, 포함). ``None`` 이면 처음부터.
         end: 조회 종료일(포함). ``None`` 이면 끝까지.
+        sources: ``source`` 열 값으로 거른다(예 ``('kiwoom',)``). ``None`` 이면 전부.
         require_delisted: 조회 **구간 안에** 수급이 존재하는 폐지 종목이 결과에도
             담겼는지 검사한다. 구간을 좁히면 기대치도 그 구간으로 좁혀지므로,
             "오늘 하루" 같은 시점 조회에서 헛되이 터지지 않는다.
@@ -582,7 +684,12 @@ def read_supply_demand(con: Any, *, cols: "tuple[str, ...] | None" = None,
             포기한다고 **명시**할 때 ``True``. 명시 없이 둘을 함께 요구하면
             ``AssertionError`` 로 막는다 — 조용한 생존편향보다 시끄러운 실패가 낫다.
 
-    Returns: pandas DataFrame.
+    Returns:
+        pandas DataFrame.
+
+    Raises:
+        AssertionError: 키움 전용 컬럼을 ``require_delisted`` 와 함께 요구했는데 ``allow_individual_survivorship``
+            가 없을 때, 또는 구간 안에 수급이 있는 폐지 종목이 결과에 하나도 없을 때.
     """
     import pandas as pd
 
@@ -619,8 +726,18 @@ def read_supply_demand(con: Any, *, cols: "tuple[str, ...] | None" = None,
     return df
 
 
-def _assert_supply_has_delisted(con: Any, df, *, start, end) -> None:
-    """조회 구간에 수급이 있는 폐지 종목이 결과에도 담겼는지 확인."""
+def _assert_supply_has_delisted(con: Any, df: pd.DataFrame, *, start: str | None, end: str | None) -> None:
+    """조회 구간에 수급이 있는 폐지 종목이 결과에도 담겼는지 확인.
+
+    Args:
+        con: 열린 연결.
+        df: 조회 결과. ``code`` 열이 없으면 검사하지 않는다.
+        start: 조회 시작일(포함) 또는 ``None``.
+        end: 조회 종료일(포함) 또는 ``None``.
+
+    Raises:
+        AssertionError: 구간에 네이버 폐지 수급이 있는데 ``df`` 에 그 종목이 하나도 없을 때.
+    """
     ph = "%s" if _is_pg(con) else "?"
     where, params = _date_where(con, "date", start, end)
     sql = (f"SELECT DISTINCT code FROM {SUPPLY_TABLE} "  # noqa: S608 — 모듈 상수
@@ -645,8 +762,17 @@ RESEARCH_TABLE = "naver_research_reports"
 _RESEARCH_COLS = ("research_id", "code", "broker", "write_date", "goal_price")
 
 
-def _fetch_codes(con: Any, sql: str, params) -> set:
-    """첫 열의 값 집합 — 드라이버 차이(psycopg2 커서·sqlite 연결)를 한곳에서 받는다."""
+def _fetch_codes(con: Any, sql: str, params: Iterable[Any]) -> set:
+    """첫 열의 값 집합 — 드라이버 차이(psycopg2 커서·sqlite 연결)를 한곳에서 받는다.
+
+    Args:
+        con: 열린 연결.
+        sql: 첫 열이 종목 코드인 SELECT 문(드라이버에 맞는 자리표시자).
+        params: 바인딩 값.
+
+    Returns:
+        첫 열 값의 집합.
+    """
     if _is_pg(con):
         with con.cursor() as cur:
             cur.execute(sql, tuple(params))
@@ -654,7 +780,18 @@ def _fetch_codes(con: Any, sql: str, params) -> set:
     return {r[0] for r in con.execute(sql, tuple(params)).fetchall()}
 
 
-def _date_where(con: Any, col: str, start, end) -> tuple[list[str], list]:
+def _date_where(con: Any, col: str, start: str | None, end: str | None) -> tuple[list[str], list]:
+    """``col`` 의 날짜 구간 WHERE 조각과 바인딩 값을 만든다.
+
+    Args:
+        con: 열린 연결(자리표시자 ``%s``/``?`` 를 고른다).
+        col: 날짜 열 이름(모듈 상수).
+        start: 하한(포함) 또는 ``None``.
+        end: 상한(포함) 또는 ``None``.
+
+    Returns:
+        ``(조건 목록, 바인딩 값 목록)`` — 둘 다 ``None`` 이면 빈 목록 둘.
+    """
     ph = "%s" if _is_pg(con) else "?"
     where, params = [], []
     if start is not None:
@@ -666,10 +803,22 @@ def _date_where(con: Any, col: str, start, end) -> tuple[list[str], list]:
     return where, params
 
 
-def _assert_table_has_delisted(con: Any, df, *, table: str, date_col: str, start, end) -> None:
+def _assert_table_has_delisted(con: Any, df: pd.DataFrame, *, table: str, date_col: str,
+                               start: str | None, end: str | None) -> None:
     """조회 구간에 이 표에 행이 있는 폐지 종목(``delisted_stocks``)이 결과에도 담겼는지 확인.
 
     :func:`_assert_supply_has_delisted` 와 같은 꼴 — 구간을 좁히면 기대치도 그 구간으로 좁혀진다.
+
+    Args:
+        con: 열린 연결.
+        df: 조회 결과. ``code`` 열이 없으면 검사하지 않는다.
+        table: 검사할 표(모듈 상수).
+        date_col: 그 표의 날짜 열.
+        start: 조회 시작일(포함) 또는 ``None``.
+        end: 조회 종료일(포함) 또는 ``None``.
+
+    Raises:
+        AssertionError: 구간에 폐지 종목 행이 있는데 ``df`` 에 하나도 없을 때.
     """
     where, params = _date_where(con, date_col, start, end)
     where.append("code IN (SELECT code FROM delisted_stocks)")
@@ -685,11 +834,24 @@ def _assert_table_has_delisted(con: Any, df, *, table: str, date_col: str, start
 
 def read_investor_trend(con: Any, *, cols: "tuple[str, ...] | None" = None,
                         start: "str | None" = None, end: "str | None" = None,
-                        require_delisted: bool = True):
+                        require_delisted: bool = True) -> pd.DataFrame:
     """네이버 투자자 동향 정문(``naver_investor_trend``) — 외국인·기관 순매수(주)·외국인 보유율(%).
 
     ``supply_demand`` 는 상장=키움(11분류)·폐지=네이버(외국인·기관만)로 원천이 갈려 정의 차이가 폐지 여부와
     상관된다. 이 표는 상장·폐지 종목이 같은 원천·정의다(ML 예측 사전등록 §3 MINOR a). 폐지 종목 포함을 검사한다.
+
+    Args:
+        con: 열린 연결.
+        cols: 반환 컬럼(기본 :data:`_INVESTOR_TREND_COLS`).
+        start: 조회 시작일(포함) 또는 ``None``.
+        end: 조회 종료일(포함) 또는 ``None``.
+        require_delisted: 구간 안에 행이 있는 폐지 종목이 결과에도 담겼는지 검사한다.
+
+    Returns:
+        pandas DataFrame.
+
+    Raises:
+        AssertionError: ``require_delisted`` 인데 결과에 폐지 종목이 하나도 없을 때.
     """
     import pandas as pd
 
@@ -705,8 +867,22 @@ def read_investor_trend(con: Any, *, cols: "tuple[str, ...] | None" = None,
 
 def read_research_reports(con: Any, *, cols: "tuple[str, ...] | None" = None,
                           start: "str | None" = None, end: "str | None" = None,
-                          require_delisted: bool = True):
-    """네이버 증권사 리포트 정문(``naver_research_reports``). ``write_date`` 구간으로 자른다. 폐지 종목 포함을 검사한다."""
+                          require_delisted: bool = True) -> pd.DataFrame:
+    """네이버 증권사 리포트 정문(``naver_research_reports``). ``write_date`` 구간으로 자른다. 폐지 종목 포함을 검사한다.
+
+    Args:
+        con: 열린 연결.
+        cols: 반환 컬럼(기본 :data:`_RESEARCH_COLS`).
+        start: ``write_date`` 하한(포함) 또는 ``None``.
+        end: ``write_date`` 상한(포함) 또는 ``None``.
+        require_delisted: 구간 안에 리포트가 있는 폐지 종목이 결과에도 담겼는지 검사한다.
+
+    Returns:
+        pandas DataFrame.
+
+    Raises:
+        AssertionError: ``require_delisted`` 인데 결과에 폐지 종목이 하나도 없을 때.
+    """
     import pandas as pd
 
     use = tuple(cols or _RESEARCH_COLS)
@@ -719,9 +895,21 @@ def read_research_reports(con: Any, *, cols: "tuple[str, ...] | None" = None,
     return df
 
 
-def _assert_universe_has_delisted(con: Any, df, *, table: str, end: "str | None" = None) -> None:
-    """조회 결과가 폐지 종목을 담고 있는지 확인(``end`` 까지의 구간에 폐지 시세가 있는 경우에 한해)."""
+def _assert_universe_has_delisted(con: Any, df: pd.DataFrame, *, table: str, end: "str | None" = None) -> None:
+    """조회 결과가 폐지 종목을 담고 있는지 확인(``end`` 까지의 구간에 폐지 시세가 있는 경우에 한해).
+
+    Args:
+        con: 열린 연결.
+        df: 가격 조회 결과.
+        table: 읽은 가격 테이블.
+        end: 조회 상한(포함) 또는 ``None``(표 전체).
+
+    Raises:
+        AssertionError: 폐지 백필이 없는 표를 읽는데 :data:`PRICE_TABLE` 에는 있을 때, ``code`` 를 뽑지 않았을 때,
+            또는 구간에 폐지 시세가 있는데 결과에 하나도 없을 때.
+    """
     def _codes(tbl: str) -> set:
+        """``end`` 까지 ``tbl`` 에 네이버(폐지 백필) 시세가 있는 종목 코드 집합."""
         where, params = _date_where(con, "date", None, end)
         ph = "%s" if _is_pg(con) else "?"
         sql = f"SELECT DISTINCT code FROM {tbl} WHERE {' AND '.join([f'source = {ph}', *where])}"  # noqa: S608 — 모듈 상수
@@ -764,7 +952,11 @@ def shares_backfill_pending(con: Any) -> int:
     커버리지 숫자가 아니라 **그 데이터로 값이 나오는 종목**을 센다(§4-2 의 교훈 —
     커버리지는 초록인데 한 행도 안 쓰였던 사고).
 
-    Returns: 미처리 종목 수. :data:`SHARES_RESIDUAL_OK` 이하면 정상 종료로 본다.
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+
+    Returns:
+        미처리 종목 수. :data:`SHARES_RESIDUAL_OK` 이하면 정상 종료로 본다.
     """
     cur = con.cursor()
     # 상류(quant-airflow)가 "재조회해도 안 나오는" 종목에 backfill_markers 를 찍는다.
@@ -801,6 +993,14 @@ def market_cap_asof(con: Any, code: str, date: str) -> int | float | None:
     recorded later must not be applied retroactively to an earlier market cap).
     Returns ``None`` if either lookup is empty, or if shares outstanding is
     non-positive (treated as missing — a listed name cannot have 0 shares).
+
+    Args:
+        con: Open connection (sqlite3 or psycopg2).
+        code: Stock code.
+        date: Exact trading date, ``YYYY-MM-DD``.
+
+    Returns:
+        ``close * shares_outstanding``, or ``None`` when either is missing or shares <= 0.
     """
     ph = "%s" if _is_pg(con) else "?"
     cur = con.cursor()
@@ -833,7 +1033,7 @@ def market_cap_asof(con: Any, code: str, date: str) -> int | float | None:
     return close * shares
 
 
-def market_cap_asof_bulk(con: Any, df: Any) -> Any:
+def market_cap_asof_bulk(con: Any, df: pd.DataFrame) -> pd.Series:
     """Vectorized :func:`market_cap_asof` for many ``(code, date)`` rows at once.
 
     Byte-identical semantics to the per-row function — close comes from
@@ -850,12 +1050,17 @@ def market_cap_asof_bulk(con: Any, df: Any) -> Any:
     dataset means millions of round trips to Postgres.
 
     Args:
+        con: Open connection (sqlite3 or psycopg2).
         df: Must have ``code`` and ``date`` columns.
 
     Returns:
         A ``pandas.Series`` aligned with ``df.index``: ``market_cap`` per
         row, ``NaN`` where close or shares-outstanding is unavailable
         (mirrors ``market_cap_asof`` returning ``None``).
+
+    Raises:
+        TypeError: The ``date`` column is tz-aware.
+        ValueError: A ``date`` value does not parse as a date (``pd.to_datetime`` lets it through).
     """
     import pandas as pd  # noqa: PLC0415 — pandas is a strategy-layer dep, not storage's
 

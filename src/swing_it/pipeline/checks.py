@@ -21,6 +21,17 @@ class CheckError(ValueError):
 
 
 def _long_frame(frame: Any, cols: Sequence[str], name: str, *, key: Sequence[str] = ("code", "date")) -> None:
+    """긴 형식 프레임의 공통 모양: DataFrame 이고, 열이 다 있고, 비지 않았고, 키가 중복되지 않는다.
+
+    Args:
+        frame: 검사할 프레임.
+        cols: 있어야 하는 열.
+        name: 오류 문장에 쓸 이름.
+        key: 행마다 하나여야 하는 키 열. 비우면 중복을 보지 않는다.
+
+    Raises:
+        CheckError: 위 조건 중 하나라도 어길 때.
+    """
     if not isinstance(frame, pd.DataFrame):
         raise CheckError(f"{name} 은 DataFrame 이어야 한다: {type(frame).__name__}")
     missing = [c for c in cols if c not in frame.columns]
@@ -33,6 +44,18 @@ def _long_frame(frame: Any, cols: Sequence[str], name: str, *, key: Sequence[str
 
 
 def _day(values: pd.Series, name: str) -> pd.Series:
+    """날짜 열을 ``Timestamp`` 로 바꾼다. 고유값만 파싱한다.
+
+    Args:
+        values: 날짜(문자열·날짜형 섞여도 된다) 열.
+        name: 오류 문장에 쓸 이름.
+
+    Returns:
+        같은 인덱스의 날짜 열.
+
+    Raises:
+        CheckError: 날짜가 아닌 값이나 결측이 있을 때.
+    """
     # 패널은 고유 날짜가 적다. mixed 파싱은 값마다 돌아 비싸다. 결측도 한 칸으로 둔다 — 표지값 -1 로 받으면 마지막 날짜로 둔갑한다
     codes, uniques = pd.factorize(values.astype(str), use_na_sentinel=False)
     days = pd.Series(pd.to_datetime(pd.Series(uniques, dtype=object), errors="coerce", format="mixed").to_numpy()[codes], index=values.index)
@@ -42,7 +65,17 @@ def _day(values: pd.Series, name: str) -> pd.Series:
 
 
 def check_price_end(end: Any) -> pd.Timestamp:
-    """가격 상한이 날짜이고 애프터마켓 오염 구간 전인지 본다. 정문 ``read_prices`` 와 :func:`check_panels` 가 같이 쓴다."""
+    """가격 상한이 날짜이고 애프터마켓 오염 구간 전인지 본다. 정문 ``read_prices`` 와 :func:`check_panels` 가 같이 쓴다.
+
+    Args:
+        end: 가격 상한 날짜(문자열·날짜형).
+
+    Returns:
+        ``end`` 의 ``Timestamp``.
+
+    Raises:
+        CheckError: 날짜가 아니거나 ``AFTERMARKET_FROM`` 이후일 때.
+    """
     end_ts = _day(pd.Series([end]), "end").iloc[0]
     if end_ts >= pd.Timestamp(AFTERMARKET_FROM):
         raise CheckError(f"end {end} 는 애프터마켓 오염 구간({AFTERMARKET_FROM}~)이다. "
@@ -54,6 +87,13 @@ def check_universe(frame: pd.DataFrame, *, min_per_day: int = 1) -> None:
     """1단계. 긴 형식 code·date·eligible(bool), (code, date) 하나씩, 날짜·코드가 유효하고, 날마다 적격이 ``min_per_day`` 개 이상이다.
 
     예열 구간처럼 의도한 빈 날이 있으면 ``min_per_day=0`` 으로 말한다. 그래도 전체에 적격이 하나도 없으면 거부한다.
+
+    Args:
+        frame: 긴 형식 유니버스(``code``·``date``·``eligible``).
+        min_per_day: 날마다 있어야 하는 적격 종목 수의 하한.
+
+    Raises:
+        CheckError: 모양·dtype·코드·날짜가 어긋나거나, 적격이 하나도 없거나, 하한에 못 미치는 날이 있을 때.
     """
     _long_frame(frame, ("code", "date", "eligible"), "universe")
     if frame["eligible"].dtype != bool:
@@ -72,7 +112,17 @@ def check_universe(frame: pd.DataFrame, *, min_per_day: int = 1) -> None:
 
 
 def check_panels(prices: pd.DataFrame, earnings: pd.DataFrame, end: str, *, knowledge_col: str = "knowledge_date") -> None:
-    """2단계. ``end`` 뒤 가격·``end`` 뒤에 안 실적 행, 양의 유한수가 아닌 종가를 거부한다. ``end`` 는 애프터마켓 오염 구간 전이어야 한다."""
+    """2단계. ``end`` 뒤 가격·``end`` 뒤에 안 실적 행, 양의 유한수가 아닌 종가를 거부한다. ``end`` 는 애프터마켓 오염 구간 전이어야 한다.
+
+    Args:
+        prices: 긴 형식 가격(``code``·``date``·``close``).
+        earnings: 실적(``code``·``period``·``avail_date``·``knowledge_col``).
+        end: 데이터 상한 날짜.
+        knowledge_col: 실적을 알게 된 날 열 이름.
+
+    Raises:
+        CheckError: 모양이 어긋나거나, ``end`` 가 오염 구간이거나, 종가가 양의 유한수가 아니거나, ``end`` 뒤 날짜가 있을 때.
+    """
     _long_frame(prices, ("code", "date", "close"), "prices")
     end_ts = check_price_end(end)
     close = prices["close"].to_numpy(dtype=np.float64)
@@ -87,7 +137,14 @@ def check_panels(prices: pd.DataFrame, earnings: pd.DataFrame, end: str, *, know
 
 
 def check_signal(sig: np.ndarray) -> None:
-    """3단계. code × date 배열. NaN 은 그날 신호 없음이고, inf 와 전부 NaN 은 거부한다."""
+    """3단계. code × date 배열. NaN 은 그날 신호 없음이고, inf 와 전부 NaN 은 거부한다.
+
+    Args:
+        sig: code × date 신호 배열.
+
+    Raises:
+        CheckError: 2차원이 아니거나, inf 가 있거나, 유효한 값이 하나도 없을 때.
+    """
     arr = np.asarray(sig, dtype=np.float64)
     if arr.ndim != 2:
         raise CheckError(f"신호는 code × date 2차원이어야 한다: {arr.shape}")
@@ -103,6 +160,15 @@ def check_forecast(df: pd.DataFrame, horizon: int, calendar: Any) -> None:
     ``horizon`` = 학습 행 날짜에서 **마지막 라벨일까지의 거래일 수**(ML: y = Σ_{s=t+2}^{t+21} 이면 21). ``date`` 는 ``train_end`` 에서 거래일로
     ``horizon`` 일 이상 떨어져야 그 라벨이 다 끝나 있다. ``calendar`` 는 거래일 전체(단조 증가)이고, 두 날짜 열은 그 안에 있어야 한다.
     평일로 세면 휴장일이 낀 겹침을 통과시킨다(실제 달력에서 겹침의 57.7%).
+
+    Args:
+        df: 긴 형식 예측(``code``·``date``·``forecast``·``train_end``).
+        horizon: 학습 행 날짜에서 마지막 라벨일까지의 거래일 수(양의 정수).
+        calendar: 거래일 전체(단조 증가, 중복 없음).
+
+    Raises:
+        CheckError: 모양·``horizon``·``calendar`` 가 어긋나거나, 예측에 NaN·inf 가 있거나, 날짜가 거래일이 아니거나,
+            학습 구간 안 예측·라벨 겹침이 있을 때.
     """
     _long_frame(df, ("code", "date", "forecast", "train_end"), "forecast")
     if isinstance(horizon, bool) or not isinstance(horizon, (int, np.integer)) or horizon <= 0:
@@ -124,7 +190,18 @@ def check_forecast(df: pd.DataFrame, horizon: int, calendar: Any) -> None:
 
 
 def check_weights(w: Any, codes: Any = None, *, budget: float = 1.0, tol: float = 1e-6) -> None:
-    """7단계. 롱온리, 합 ≤ ``budget``(나머지는 현금), NaN·inf 없음. ``codes`` 를 주면 길이·중복을 본다."""
+    """7단계. 롱온리, 합 ≤ ``budget``(나머지는 현금), NaN·inf 없음. ``codes`` 를 주면 길이·중복을 본다.
+
+    Args:
+        w: 1차원 비중(숫자 배열로 바꿀 수 있는 값).
+        codes: 비중과 같은 순서의 종목 코드. ``None`` 이면 보지 않는다.
+        budget: 비중 합의 상한.
+        tol: 음수·합 초과 허용 오차.
+
+    Raises:
+        CheckError: 숫자가 아니거나, 1차원이 아니거나, 비었거나, NaN·inf·음수가 있거나, 합이 ``budget`` 을 넘거나,
+            ``codes`` 길이가 다르거나 중복일 때.
+    """
     try:
         arr = np.asarray(w, dtype=np.float64)
     except (TypeError, ValueError) as e:
@@ -152,6 +229,16 @@ def check_attribution(frame: pd.DataFrame, names: Sequence[str], actual: Any, *,
 
     앞의 항등식은 core 가 total 을 그렇게 만들어 늘 참이다. 설명 안 된 몫이 숨는 곳은 total 과 실제 수익 사이다. 일 단리 합과 복리 스텝 수익을 맞대면
     차이가 있으니 ``actual_atol`` 을 넉넉히 주되 부호 있는 차를 함께 보고한다(``attribution_report(detail=True)``). NaN·inf 는 거부한다.
+
+    Args:
+        frame: 날짜별 기여(``date``·``names``·``specific``·``total``).
+        names: 팩터 열 이름들.
+        actual: 실제 수익(``frame`` 과 같은 순서·길이).
+        atol: Σ 팩터 + specific 과 total 의 허용 오차.
+        actual_atol: total 과 실제 수익의 허용 오차.
+
+    Raises:
+        CheckError: 모양이 어긋나거나, NaN·inf 가 있거나, 합이 total 과 다르거나, total 이 실제 수익과 어긋날 때.
     """
     _long_frame(frame, ("date", *names, "specific", "total"), "attribution", key=("date",))
     cells = frame[[*names, "specific"]].to_numpy(dtype=np.float64)

@@ -39,9 +39,10 @@ import datetime as dt
 import json
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from krx_quant_core.market.session import KST
 
@@ -66,7 +67,17 @@ CALENDAR_CODE = "005930"
 
 @dataclass(frozen=True)
 class Article:
-    """기사 한 건 + 그 기사가 뜬 피드 종목들."""
+    """기사 한 건 + 그 기사가 뜬 피드 종목들.
+
+    Attributes:
+        db_id: quant-airflow ``news_articles.id`` (``"toss:" + md5(...)[:12]``).
+        news_id: 토스 newsId(URL 에서 복원) — 순회 재현의 동률 정렬 키. 못 읽으면 db_id.
+        title: 제목.
+        summary: 요약(없으면 빈 문자열).
+        published_at: createdAt (KST, 시간대 있음).
+        codes: 이 기사가 뜬 피드 종목 코드들(정렬됨). 개수가 팬아웃(``related_n``)이다.
+        category: 분류. 피드에 분류가 없어 보통 None.
+    """
 
     db_id: str
     news_id: str  # 토스 newsId(URL 에서 복원) — 순회 재현의 동률 정렬 키. 못 읽으면 db_id.
@@ -79,6 +90,14 @@ class Article:
 
 @dataclass(frozen=True)
 class Stock:
+    """종목 마스터 한 줄(:func:`load_stocks`).
+
+    Attributes:
+        name: 종목명(없으면 코드).
+        market: 시장 구분. 모르면 None.
+        sector: 업종. 폐지 마스터에는 없어 None.
+    """
+
     name: str
     market: str | None
     sector: str | None
@@ -86,7 +105,13 @@ class Stock:
 
 @dataclass
 class Fetch:
-    """수집 원장 한 줄을 '이 시각부터 이 시각까지 빠짐없이 받았다' 로 읽은 것."""
+    """수집 원장 한 줄을 '이 시각부터 이 시각까지 빠짐없이 받았다' 로 읽은 것.
+
+    Attributes:
+        start: 덮는 구간의 시작(since 00:00 KST, page_cap 이면 oldest_at 과의 max).
+        finished_at: 수집이 끝난 시각 — 덮는 구간의 끝.
+        status: 원장 상태(``done`` 또는 :data:`TRUNCATED` 중 하나).
+    """
 
     start: dt.datetime
     finished_at: dt.datetime
@@ -95,6 +120,17 @@ class Fetch:
 
 @dataclass
 class DayReport:
+    """사건일 하나의 쌍 생성 집계(:func:`day_pairs` 가 채운다).
+
+    Attributes:
+        day: 사건일.
+        universe: 유니버스 종목 수.
+        missing: 원장에 한 줄도 없는 유니버스 종목 수.
+        truncated: 상한(page_cap 등)에 걸린 수집이 있는 유니버스 종목 수.
+        uncovered: 그날 창을 덮는 수집이 없는 유니버스 종목 수.
+        stats: 쌍·제외 사유별 카운터(``pairs``·``excluded_pairs``·``unswept``·``skip:<규칙>`` …).
+    """
+
     day: dt.date
     universe: int = 0
     missing: int = 0  # 원장에 한 줄도 없는 유니버스 종목
@@ -103,6 +139,11 @@ class DayReport:
     stats: Counter = field(default_factory=Counter)
 
     def line(self) -> str:
+        """로그 한 줄로 요약한다.
+
+        Returns:
+            ``"<day>: universe N truncated N ... pairs N ..."`` 형식의 문자열(끝 공백 제거).
+        """
         s = self.stats
         return (
             f"{self.day}: universe {self.universe} truncated {self.truncated} missing {self.missing} "
@@ -121,6 +162,18 @@ def fetch_from_row(since: dt.date | str, status: str, oldest_at: dt.datetime | N
     """원장 행 → 덮는 구간. ``failed`` 는 None(아무것도 덮지 않는다).
 
     시작 = since 00:00 KST, page_cap 이면 max(그것, oldest_at) — 옛 ``_coverage_entry`` 와 같다.
+
+    Args:
+        since: 수집 시작일(날짜 또는 ISO 문자열 — 앞 10자만 읽는다).
+        status: 원장 상태.
+        oldest_at: 상한에 걸린 수집이 실제로 닿은 가장 오래된 기사 시각.
+        finished_at: 수집이 끝난 시각.
+
+    Returns:
+        덮는 구간. ``done``·:data:`TRUNCATED` 가 아니면 None.
+
+    Raises:
+        ValueError: ``since`` 문자열이 ISO 날짜가 아닐 때.
     """
     if status not in ("done", *TRUNCATED):
         return None
@@ -132,7 +185,14 @@ def fetch_from_row(since: dt.date | str, status: str, oldest_at: dt.datetime | N
 
 
 def coverage_from_rows(rows: Iterable[tuple]) -> dict[str, list[Fetch]]:
-    """(code, since, status, oldest_at, finished_at) 원장 행들 → 종목별 덮는 구간."""
+    """(code, since, status, oldest_at, finished_at) 원장 행들 → 종목별 덮는 구간.
+
+    Args:
+        rows: ``(code, since, status, oldest_at, finished_at)`` 튜플들.
+
+    Returns:
+        ``{code: [Fetch, ...]}``. 원장에 있지만 덮는 구간이 없는(``failed`` 뿐인) 종목은 빈 목록이다.
+    """
     out: dict[str, list[Fetch]] = {}
     for code, since, status, oldest_at, finished_at in rows:
         f = fetch_from_row(since, status, oldest_at, finished_at)
@@ -150,6 +210,15 @@ def covered(code: str, coverage: dict[str, list[Fetch]] | None, lo: dt.datetime,
     파일이 매일 이어 붙는다고 가정했지만, 유니버스에서 빠진 종목은 크론이 더 받지 않아 그 뒤 창이 "0건" 으로
     보였다. 1단계 창(2025-09~2026-02)은 아카이브 백필(전 종목 2026-09-17 완료)이 전부 덮어서 둘이 같다.
     ``coverage=None`` 이면 전부 덮였다고 본다(테스트·파일 입력용).
+
+    Args:
+        code: 종목 코드.
+        coverage: :func:`coverage_from_rows` 결과, 또는 None.
+        lo: 창 시작(포함).
+        hi: 창 끝(제외).
+
+    Returns:
+        창 전체를 덮는 수집이 있으면 True.
     """
     if coverage is None:
         return True
@@ -157,7 +226,15 @@ def covered(code: str, coverage: dict[str, list[Fetch]] | None, lo: dt.datetime,
 
 
 def bucket_articles(articles: Iterable[Article], trading_days: list[dt.date]) -> dict[dt.date, list[Article]]:
-    """기사마다 [전 거래일 15:20, d 15:20) 창을 담는 거래일 d 하나에 배정한다."""
+    """기사마다 [전 거래일 15:20, d 15:20) 창을 담는 거래일 d 하나에 배정한다.
+
+    Args:
+        articles: 기사들.
+        trading_days: 거래일 달력(정렬하지 않아도 된다).
+
+    Returns:
+        ``{거래일: [기사, ...]}``. 마지막 거래일 15:20 이후 기사는 어느 날에도 들지 않는다.
+    """
     days = sorted(trading_days)
     cutoffs = [dt.datetime.combine(d, CUTOFF, tzinfo=KST) for d in days]
     out: dict[dt.date, list[Article]] = {}
@@ -180,7 +257,22 @@ def day_pairs(
     sweep: bool = True,
     report: DayReport | None = None,
 ) -> list[dict]:
-    """사건일 ``day`` 의 쌍 행(출력 JSONL 형식). 옛 ``day_pairs`` + ``pair_rows`` + 스윙 태그 필터."""
+    """사건일 ``day`` 의 쌍 행(출력 JSONL 형식). 옛 ``day_pairs`` + ``pair_rows`` + 스윙 태그 필터.
+
+    Args:
+        articles: 후보 기사들(창 밖 기사는 건너뛴다).
+        day: 사건일.
+        prev_day: 전 거래일 — 창 시작 ``prev_day 15:20``.
+        universe: 그날 유니버스(:func:`~swing_it.news.sweep.select_universe` 순서).
+        coverage: 종목별 덮는 구간, None 이면 전부 덮였다고 본다.
+        stocks: 종목 마스터.
+        cfg: 판정 전 필터.
+        sweep: 장중 순회 도달 재현을 켠다(못 찾은 기사는 뺀다).
+        report: 주면 그날 집계를 채운다.
+
+    Returns:
+        쌍 행 목록 — (순회 발견 시각 또는 createdAt, 키) 순으로 정렬.
+    """
     lo = dt.datetime.combine(prev_day, CUTOFF, tzinfo=KST)
     hi = dt.datetime.combine(day, CUTOFF, tzinfo=KST)
     open_ = dt.datetime.combine(day, OPEN, tzinfo=KST)
@@ -253,7 +345,18 @@ def day_pairs(
 
 
 def parse_days(spec: str, trading_days: list[dt.date]) -> list[dt.date]:
-    """``A..B`` (양끝 포함) 또는 쉼표 목록, 거래일만."""
+    """``A..B`` (양끝 포함) 또는 쉼표 목록, 거래일만.
+
+    Args:
+        spec: ``YYYY-MM-DD..YYYY-MM-DD`` 또는 ``YYYY-MM-DD,YYYY-MM-DD,...``.
+        trading_days: 거래일 달력.
+
+    Returns:
+        ``spec`` 에 든 거래일(오름차순).
+
+    Raises:
+        ValueError: 날짜가 ISO 형식이 아닐 때.
+    """
     valid = set(trading_days)
     if ".." in spec:
         a, b = (dt.date.fromisoformat(x) for x in spec.split("..", 1))
@@ -272,9 +375,25 @@ def build_pairs(
     universe_size: int = UNIVERSE_SIZE,
     cfg: PairFilter = STAGE1,
     sweep: bool = True,
-    log=print,
+    log: Callable[[str], None] = print,
 ) -> list[dict]:
-    """여러 날의 쌍 — 키는 처음 나온 날 한 번만(옛 ``--pairs-out`` 과 같다)."""
+    """여러 날의 쌍 — 키는 처음 나온 날 한 번만(옛 ``--pairs-out`` 과 같다).
+
+    Args:
+        days: 사건일들.
+        trading_days: 거래일 달력.
+        values_by_day: ``{날짜: {code: 거래대금}}`` — 전 거래일 유니버스 계산용.
+        articles: 기사들.
+        coverage: 종목별 덮는 구간, None 이면 전부 덮였다고 본다.
+        stocks: 종목 마스터.
+        universe_size: 유니버스 크기(거래대금 상위 N).
+        cfg: 판정 전 필터.
+        sweep: 장중 순회 도달 재현을 켠다.
+        log: 날마다 :meth:`DayReport.line` 을 받는 콜백.
+
+    Returns:
+        쌍 행 목록(키 중복 없음, 날짜 순).
+    """
     trading = sorted(trading_days)
     buckets = bucket_articles(articles, trading)
     seen: set[str] = set()
@@ -300,13 +419,30 @@ def build_pairs(
 
 
 def _aware(t: dt.datetime | None) -> dt.datetime | None:
+    """시간대 없는 시각을 UTC 로 본다.
+
+    Args:
+        t: 시각 또는 None.
+
+    Returns:
+        시간대 있는 시각(이미 있으면 그대로), 입력이 None 이면 None.
+    """
     if t is None:
         return None
     return t if t.tzinfo else t.replace(tzinfo=dt.UTC)
 
 
-def load_prices_by_day(con, lo: dt.date, hi: dt.date) -> tuple[list[dt.date], dict[dt.date, dict[str, float]]]:
-    """(거래일 달력, {날짜: {code: 거래대금}}) — read_prices 정문(폐지 포함 검사)으로 읽는다."""
+def load_prices_by_day(con: Any, lo: dt.date, hi: dt.date) -> tuple[list[dt.date], dict[dt.date, dict[str, float]]]:
+    """(거래일 달력, {날짜: {code: 거래대금}}) — read_prices 정문(폐지 포함 검사)으로 읽는다.
+
+    Args:
+        con: DB 연결.
+        lo: 거래대금 창 시작일(포함).
+        hi: 거래대금 창 끝일(포함).
+
+    Returns:
+        (:data:`CALENDAR_CODE` 일봉이 있는 날 전부, 창 안 날짜별 ``{code: trade_value}``).
+    """
     import pandas as pd  # noqa: PLC0415
 
     from swing_it.storage import read_prices  # noqa: PLC0415
@@ -321,8 +457,15 @@ def load_prices_by_day(con, lo: dt.date, hi: dt.date) -> tuple[list[dt.date], di
     return trading, values
 
 
-def load_stocks(con) -> dict[str, Stock]:
-    """종목 마스터 — 현재 상장(``stocks``) 우선, 없으면 폐지 마스터(업종 없음)."""
+def load_stocks(con: Any) -> dict[str, Stock]:
+    """종목 마스터 — 현재 상장(``stocks``) 우선, 없으면 폐지 마스터(업종 없음).
+
+    Args:
+        con: DB 연결.
+
+    Returns:
+        ``{code: Stock}``.
+    """
     cur = con.cursor()
     out: dict[str, Stock] = {}
     cur.execute("SELECT code, name, market FROM delisted_stocks")
@@ -334,7 +477,15 @@ def load_stocks(con) -> dict[str, Stock]:
     return out
 
 
-def load_coverage(con) -> dict[str, list[Fetch]]:
+def load_coverage(con: Any) -> dict[str, list[Fetch]]:
+    """수집 원장(``news_company_feed_fetches``) 전부 → 종목별 덮는 구간.
+
+    Args:
+        con: DB 연결.
+
+    Returns:
+        :func:`coverage_from_rows` 결과(시각은 :func:`_aware` 로 시간대를 붙인다).
+    """
     cur = con.cursor()
     cur.execute("SELECT code, since, status, oldest_at, finished_at FROM news_company_feed_fetches")
     return coverage_from_rows(
@@ -342,10 +493,19 @@ def load_coverage(con) -> dict[str, list[Fetch]]:
     )
 
 
-def load_articles(con, lo: dt.datetime, hi: dt.datetime, slack: dt.timedelta = dt.timedelta(days=7)) -> list[Article]:
+def load_articles(con: Any, lo: dt.datetime, hi: dt.datetime, slack: dt.timedelta = dt.timedelta(days=7)) -> list[Article]:
     """창 [lo, hi) 의 피드 기사 + 각 기사의 피드 종목 전부(팬아웃은 창과 무관하게 전체 피드로 센다).
 
     같은 id 가 news_articles 에 두 판 있으면(PK 가 (id, published_at)) **먼저 수집된 판**을 쓴다.
+
+    Args:
+        con: DB 연결.
+        lo: 창 시작(포함).
+        hi: 창 끝(제외).
+        slack: 판을 고르려고 창 앞뒤로 더 읽는 폭. 고른 판의 published_at 으로 창을 다시 거른다.
+
+    Returns:
+        기사 목록(published_at 은 KST).
     """
     cur = con.cursor()
     cur.execute(
@@ -384,6 +544,17 @@ def load_articles(con, lo: dt.datetime, hi: dt.datetime, slack: dt.timedelta = d
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI — 쌍 파일을 만든다(DB 읽기 전용).
+
+    Args:
+        argv: 명령행 인자. None 이면 ``sys.argv``.
+
+    Returns:
+        종료 코드 0.
+
+    Raises:
+        SystemExit: 인자 오류·거래일 없음, 수집 원장이 비었을 때, ``--strict`` 에서 원장에 없는 종목이 있는 날.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--days", required=True, help="A..B (양끝 포함) 또는 쉼표 목록, 거래일만")
     ap.add_argument("--out", type=Path, required=True)
@@ -418,6 +589,14 @@ def main(argv: list[str] | None = None) -> int:
           f"{len(coverage):,} codes in ledger; {len(days)} trading days; filter {cfg.describe()} sweep {not args.no_sweep}")
 
     def log(line: str) -> None:
+        """날마다 요약을 찍고, ``--strict`` 면 원장에 없는 종목이 있는 날 멈춘다.
+
+        Args:
+            line: :meth:`DayReport.line` 출력.
+
+        Raises:
+            SystemExit: ``--strict`` 이고 그날 ``missing`` 이 0 이 아닐 때.
+        """
         print(line, flush=True)
         if args.strict and " missing 0 " not in line and "missing" in line:
             sys.exit(f"REFUSED (--strict): {line}")

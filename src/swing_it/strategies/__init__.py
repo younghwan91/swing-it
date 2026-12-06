@@ -13,3 +13,5 @@ scalp-it 에서 이관한 **후보** 어댑터다 — 같은 :mod:`swing_it.engi
 그대로다. 방법은 ``docs/lowvol-strategy.md`` 참조 — 결합 북의 재현 성적표와 적합된
 비중은 배포 레시피라 이 공개 저장소에 두지 않는다.
 """
+
+from __future__ import annotations

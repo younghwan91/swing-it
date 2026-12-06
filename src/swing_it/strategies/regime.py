@@ -19,14 +19,28 @@ Pure Series in -> Series out (no DB), unit-testable.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 import pandas as pd
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 MA_WINDOW = 200  # trading days — the preregistered long moving average
 
 
 def market_index_level(daily_market_ret: pd.Series) -> pd.Series:
-    """Compound a daily market return Series into an index level (starts at 1.0)."""
+    """Compound a daily market return Series into an index level (starts at 1.0).
+
+    Args:
+        daily_market_ret: Date-indexed daily market returns. ``NaN`` rows are
+            dropped and the index is sorted before compounding.
+
+    Returns:
+        ``(1 + r).cumprod()`` — the level after each day's return (so the first
+        value is ``1 + r_0``, i.e. the base 1.0 is the level *before* day 0).
+    """
     r = daily_market_ret.dropna().astype(float).sort_index()
     return (1.0 + r).cumprod()
 
@@ -66,6 +80,14 @@ def monthly_state(state_daily: pd.Series) -> pd.Series:
 
     The month-end reading is what a trader knows at the close of month ``t``;
     :func:`apply_switch` is responsible for lagging it onto month ``t+1``.
+
+    Args:
+        state_daily: Date-indexed daily exposure (e.g. :func:`ma_regime_state`);
+            ``NaN`` (warm-up) rows are dropped first.
+
+    Returns:
+        Last daily value of each month, indexed by ``PeriodIndex`` freq ``M``.
+        Empty float Series if no state is defined.
     """
     s = state_daily.dropna()
     if s.empty:
@@ -115,7 +137,7 @@ def apply_switch(
 def rotation_null(
     monthly_ret: pd.Series,
     state_monthly: pd.Series,
-    metric_fn,
+    metric_fn: Callable[[pd.Series], float],
     *,
     switch_cost: float = 0.0034,
     lag: int = 1,
@@ -162,6 +184,14 @@ def rotation_null(
     used.index = ret_w.index
 
     def _score(exposure: pd.Series) -> float:
+        """Score one exposure path with ``metric_fn`` after switch cost (as :func:`apply_switch`).
+
+        Args:
+            exposure: Exposure on ``ret_w``'s index (the real or a rotated path).
+
+        Returns:
+            ``metric_fn`` of the switched, cost-net return series, as ``float``.
+        """
         prev = exposure.shift(1).fillna(0.0)
         cost = switch_cost * (exposure - prev).abs()
         return float(metric_fn(exposure * ret_w - cost))
@@ -175,7 +205,15 @@ def rotation_null(
 
 
 def percentile_of(value: float, nulls: list[float]) -> float:
-    """Fraction of ``nulls`` strictly below ``value`` (0..1). NaN if no nulls."""
+    """Fraction of ``nulls`` strictly below ``value`` (0..1). NaN if no nulls.
+
+    Args:
+        value: The actual (un-rotated) metric value.
+        nulls: Null-distribution values (e.g. from :func:`rotation_null`).
+
+    Returns:
+        Share of ``nulls`` with ``n < value``; ``NaN`` when ``nulls`` is empty.
+    """
     if not nulls:
         return float("nan")
     return float(np.mean([n < value for n in nulls]))

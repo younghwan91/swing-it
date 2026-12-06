@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from ..engine.metrics import newey_west_t, summarize_periods
+from ..engine.metrics import summarize_periods
 from ..engine.panels import panel_pivot, price_arrays, resolve_signal
 from ..engine.sim_crosssectional import rank_ic, rank_tilt_backtest, staggered_tranche_backtest
 
@@ -36,7 +36,6 @@ from ..engine.sim_crosssectional import rank_ic, rank_tilt_backtest, staggered_t
 _panel = panel_pivot
 _resolve_signal = resolve_signal
 _summarize = summarize_periods
-_newey_west_t = newey_west_t
 
 
 def pead_backtest(
@@ -66,6 +65,9 @@ def pead_backtest(
         earnings_panel: Output of
             :func:`swing_it.features.fundamentals.earnings_yoy_panel` — long rows
             with ``code``, ``date``, ``yoy``.
+        signal_panel: Optional precomputed long ``code``/``date``/``signal`` panel
+            (e.g. a PEAD+value blend) used instead of ``earnings_panel``'s ``yoy``.
+            Freshness (``fresh_days``) has no age data on this path.
         horizon: Rebalance/holding period in trading days (30–60 is the validated
             sweet spot; drift is a multi-week effect).
         adv_floor: Minimum trailing ``adv_window``-day average ``trade_value`` a
@@ -140,9 +142,30 @@ def staggered_backtest(
     Empirically this roughly doubles the IR (~0.5 → ~1.0) versus a single
     non-overlapping schedule while preserving the asymmetric payoff (>1.25).
 
-    Returns ``(periods, summary)`` with the same schema as :func:`pead_backtest`
-    (``summary`` includes ``payoff_ratio``); ``turnover``/``best``/``worst`` are on
-    the ``step``-period excess series.
+    Args:
+        prices: Long ``code``/``date``/``close``/``trade_value`` (as in
+            :func:`pead_backtest`).
+        earnings_panel: Output of ``earnings_yoy_panel`` (``code``/``date``/``yoy``).
+        signal_panel: Optional precomputed long ``code``/``date``/``signal`` panel
+            used instead of the YoY signal.
+        horizon: Holding period of each tranche in trading days.
+        step: Days between tranche entries; ``horizon // step`` tranches are live.
+        top_n: Equal-weight names per tranche (highest signal).
+        adv_floor: Trailing-ADV liquidity floor (백만원). ``0`` disables it.
+        adv_window: Trailing window (days) for the ADV measure.
+        start_index: First date index to trade from (warm-up).
+        min_names: Skip a tranche entry with fewer than this many eligible names.
+        cap_panel: Optional long ``code``/``date``/``market_cap`` frame (see
+            :func:`market_cap_panel`) enabling the ``cap_rank`` tier filter.
+        cap_rank: ``(lo, hi)`` market-cap rank window, e.g. ``(20, 60)``; used only
+            with ``cap_panel``.
+        delisting_exit: Engine's delisting-exit path; ``False`` keeps the pinned
+            published-figure behaviour (GUARDRAILS §8).
+
+    Returns:
+        ``(periods, summary)`` with the same schema as :func:`pead_backtest`
+        (``summary`` includes ``payoff_ratio``); ``turnover``/``best``/``worst``
+        are on the ``step``-period excess series.
     """
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
@@ -182,6 +205,8 @@ def pead_rank_ic(
     Args:
         prices, earnings_panel, horizon, adv_floor, adv_window, start_index,
         fresh_days: As in :func:`pead_backtest`.
+        signal_panel: Optional precomputed long ``code``/``date``/``signal`` panel
+            used instead of the YoY signal (as in :func:`pead_backtest`).
         n_regimes: Number of equal chronological buckets for the persistence check.
 
     Returns:
@@ -201,6 +226,17 @@ def market_cap_panel(prices: pd.DataFrame, shares: pd.DataFrame) -> pd.DataFrame
 
     Shares are sparse snapshots; a backward as-of join carries the latest known
     count forward (shares change slowly, so this is a fair market-cap proxy).
+
+    Args:
+        prices: Long ``code``/``date``/``close`` (close may be signed; it is abs'd).
+            For a correct cap this should be the *raw* (unadjusted) close — see
+            :func:`main` (정정 G21-1).
+        shares: Long ``code``/``date``/shares frame; the shares count is taken from
+            its **last** column, whatever its name.
+
+    Returns:
+        Long ``code``/``date``/``market_cap`` frame (``date`` as ``YYYY-MM-DD``
+        strings). Non-positive close or shares give ``NaN`` market cap.
     """
     p = prices[["code", "date", "close"]].copy()
     p["date"] = pd.to_datetime(p["date"])
@@ -244,6 +280,9 @@ def recommend_holdings(
     Returns:
         DataFrame (``code``, ``yoy``, ``cap_rank``, ``adv``) of the recommended
         equal-weight book, best signal first.
+
+    Raises:
+        ValueError: ``asof`` is given but is not a price date in ``prices``.
     """
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
@@ -271,6 +310,19 @@ def main() -> int:
     code, period, avail_date, netinc, prior, yoy), builds the combined signal and
     reports the concentrated long-only large-cap book — the asymmetric, monetizable
     form (low win-rate, high payoff-ratio).
+
+    Prices are read through ``read_prices`` capped at ``--end`` (default: the last
+    regular-session-only day before the aftermarket contamination); the value blend
+    takes its raw close from ``supply_demand`` (정정 G21-1). Results are printed to
+    stdout — that is the command's output.
+
+    Returns:
+        Process exit code ``0``.
+
+    Raises:
+        SystemExit: Invalid command-line arguments (from :mod:`argparse`).
+        swing_it.pipeline.checks.CheckError: ``--end`` falls in the aftermarket
+            contaminated range (raised by ``read_prices``).
     """
     import argparse
     import pandas as _pd

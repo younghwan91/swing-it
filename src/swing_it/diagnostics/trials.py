@@ -29,30 +29,77 @@ __all__ = [
 
 
 def _repo_root() -> Path:
+    """이 패키지가 든 레포의 루트.
+
+    Returns:
+        ``src/swing_it/diagnostics/trials.py`` 에서 세 단계 위 폴더.
+    """
     return Path(__file__).resolve().parents[3]
 
 
 def _logs_dir(logs_dir: "Path | str | None") -> Path:
+    """명시한 원장 폴더, 없으면 ``<레포>/research/logs``.
+
+    Args:
+        logs_dir: 원장 폴더. ``None`` 이면 기본 위치.
+
+    Returns:
+        원장 폴더 경로.
+    """
     # 호출 시점에 _repo_root 를 찾는다 — 테스트가 monkeypatch 로 바꿀 수 있어야 한다.
     return Path(logs_dir) if logs_dir is not None else _repo_root() / "research" / "logs"
 
 
 def ledger_path(label: str, *, logs_dir: "Path | str | None" = None) -> Path:
-    """``research/logs/<label>/TRIALS.jsonl`` 경로 (파일이 없어도 경로만 반환)."""
+    """``research/logs/<label>/TRIALS.jsonl`` 경로 (파일이 없어도 경로만 반환).
+
+    Args:
+        label: 알파 라벨.
+        logs_dir: 원장 폴더. ``None`` 이면 ``research/logs``.
+
+    Returns:
+        원장 파일 경로.
+    """
     return _core.ledger_path(label, logs_dir=_logs_dir(logs_dir))
 
 
-def record_trial(label: str, config: dict, *, note: str | None = None,
+def record_trial(label: str, config: dict[str, Any], *, note: str | None = None,
                  logs_dir: "Path | str | None" = None) -> str:
-    """config 를 원장에 append 하고 지문을 반환. 같은 지문이 이미 있으면 다시 안 적는다."""
+    """config 를 원장에 append 하고 지문을 반환. 같은 지문이 이미 있으면 다시 안 적는다.
+
+    Args:
+        label: 알파 라벨.
+        config: 시도한 config.
+        note: 함께 적을 메모.
+        logs_dir: 원장 폴더. ``None`` 이면 ``research/logs``.
+
+    Returns:
+        config 지문.
+    """
     return _core.record_trial(label, config, note=note, logs_dir=_logs_dir(logs_dir))
 
 
 def count_trials(label: str, *, logs_dir: "Path | str | None" = None) -> int:
-    """이 알파에 기록된 **서로 다른** config 수. 원장이 없으면 0."""
+    """이 알파에 기록된 **서로 다른** config 수. 원장이 없으면 0.
+
+    Args:
+        label: 알파 라벨.
+        logs_dir: 원장 폴더. ``None`` 이면 ``research/logs``.
+
+    Returns:
+        서로 다른 config 수.
+    """
     return _core.count_trials(label, logs_dir=_logs_dir(logs_dir))
 
 
 def read_trials(label: str, *, logs_dir: "Path | str | None" = None) -> list[dict[str, Any]]:
-    """원장 전체를 순서대로 반환(사람이 읽거나 문서에 싣기 위한 것)."""
+    """원장 전체를 순서대로 반환(사람이 읽거나 문서에 싣기 위한 것).
+
+    Args:
+        label: 알파 라벨.
+        logs_dir: 원장 폴더. ``None`` 이면 ``research/logs``.
+
+    Returns:
+        원장 줄들(순서대로).
+    """
     return _core.read_trials(label, logs_dir=_logs_dir(logs_dir))

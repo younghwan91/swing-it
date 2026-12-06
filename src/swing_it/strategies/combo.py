@@ -28,13 +28,28 @@ PPY = 12  # monthly series
 
 
 def _common(series_map: dict[str, pd.Series]) -> pd.DataFrame:
-    """Align the strategy series on their common index (inner join)."""
+    """Align the strategy series on their common index (inner join).
+
+    Args:
+        series_map: ``{name: return_series}``.
+
+    Returns:
+        One float column per strategy, rows where every series is defined.
+    """
     df = pd.DataFrame({k: v.astype(float) for k, v in series_map.items()})
     return df.dropna(how="any")
 
 
 def inverse_vol_weights(series_map: dict[str, pd.Series]) -> dict[str, float]:
-    """Risk-parity weights ``w_i ∝ 1/σ_i`` over the common index, summing to 1."""
+    """Risk-parity weights ``w_i ∝ 1/σ_i`` over the common index, summing to 1.
+
+    Args:
+        series_map: ``{name: return_series}``.
+
+    Returns:
+        ``{name: weight}``. A series with zero (or undefined) vol gets weight 0;
+        if no series has positive vol, weights are equal.
+    """
     df = _common(series_map)
     inv = {k: (1.0 / df[k].std(ddof=1)) if df[k].std(ddof=1) > 0 else 0.0 for k in df.columns}
     tot = sum(inv.values())
@@ -75,6 +90,10 @@ def expanding_inverse_vol(
     inverse-vol weights are estimated from data strictly before ``t`` (expanding,
     ``min_periods`` warm-up), so no future volatility leaks into the allocation.
 
+    Args:
+        series_map: ``{name: monthly_net_series}``.
+        min_periods: Months of history required before the first weighted month.
+
     Returns:
         The expanding-weight combined Series (warm-up months dropped).
     """
@@ -99,6 +118,14 @@ def series_metrics(net: pd.Series, *, ppy: int = PPY) -> dict:
 
     ``ann_ret``/``ann_vol`` follow note #32 (mean×ppy, std×√ppy); ``sharpe`` and
     ``mdd`` reuse the engine primitives so every strategy scores identically.
+
+    Args:
+        net: Monthly net return series (``NaN`` dropped).
+        ppy: Periods per year for annualization.
+
+    Returns:
+        ``{"n", "ann_ret", "ann_vol", "sharpe", "mdd"}``; all but ``n`` are
+        ``NaN`` when fewer than 6 observations remain.
     """
     x = net.dropna().to_numpy(float)
     if len(x) < 6:
