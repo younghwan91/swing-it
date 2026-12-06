@@ -164,6 +164,10 @@ news.labelset ──► news.prompt
 
 `.env.example` 은 `KR_QUANT_DB` 하나만 적는다.
 
+`src` 안에서 위 표의 `KR_QUANT_DB`·`ANTHROPIC_API_KEY`·`SWING_DART_DBS`·`OMP_NUM_THREADS` 는 `swing_it.settings` 의
+`load_settings()` 로 호출 시점에 읽는다(변수 이름 상수, 뉴스 클라이언트의 HTTP 타임아웃·재시도 정책도 거기 있다).
+설계와 새 설정을 더하는 법은 [docs/design/typed-config.md](docs/design/typed-config.md)에 있다.
+
 ### 데이터베이스 테이블
 
 | 테이블 | 읽는 함수 | 비고 |
