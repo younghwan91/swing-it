@@ -38,6 +38,9 @@ _panel = panel_pivot
 _resolve_signal = resolve_signal
 _summarize = summarize_periods
 
+#: ``sw-pead --staggered`` 출력 표시. 그 경로의 엔진은 비용을 떼지 않는다(net == gross) — 감사 부록 A4.
+STAGGERED_COST_LABEL = "비용 미차감(무비용)"
+
 
 def _lag_columns(a: np.ndarray, lag: int) -> np.ndarray:
     """Shift a ``code × date`` panel ``lag`` date columns later (column t holds t−lag; the first ``lag`` are NaN)."""
@@ -443,11 +446,14 @@ def main() -> int:
     sig = None if args.no_value else combined_signal(
         ea, market_cap_panel(raw_close, shares), dates, value_weight=args.value_weight,
         avail_col=avail_col, tie_col=tie_col)
+    cost_note: str | None = None
     if args.staggered and not args.market_neutral:
         _, s = staggered_backtest(
             prices, yoy, signal_panel=sig, horizon=args.horizon, step=args.step,
             top_n=args.top_n or 40, adv_floor=args.adv_floor, entry_lag=args.entry_lag)
-        form = f"스태거드 롱온리 top{args.top_n or 40} (step={args.step})"
+        form = f"스태거드 롱온리 top{args.top_n or 40} (step={args.step}) · {STAGGERED_COST_LABEL}"
+        cost_note = (f"  ※ {STAGGERED_COST_LABEL}: 스태거드 경로는 거래비용을 떼지 않은 수익이다(net = gross). "
+                     "회전율은 실측이 아니라 엔진이 보고하는 상수 1/트랜치 수다.")
     else:
         _, s = pead_backtest(
             prices, yoy, signal_panel=sig, horizon=args.horizon, adv_floor=args.adv_floor,
@@ -460,6 +466,8 @@ def main() -> int:
     print(f"  기대값/기간 {s['mean_net']*100:+.2f}%  승률 {s['hit_rate']*100:.0f}%  "
           f"손익비 {s['payoff_ratio']:.2f} (평균이익 {s['avg_win']*100:+.1f}% / 평균손실 {s['avg_loss']*100:+.1f}%)")
     print(f"  최고기간 {s['best']*100:+.0f}%  최악기간 {s['worst']*100:+.0f}%  회전율 {s['avg_turnover']:.2f}")
+    if cost_note:
+        print(cost_note)
     return 0
 
 

@@ -100,3 +100,17 @@ def test_earnings_asof_reads_filings_and_changes_the_signal_timeline(monkeypatch
     assert len(calls) == 1   # 정기보고서를 가격과 같은 상한(--end)까지 읽는다
     # 강한 종목의 신호가 2020-09 접수일 다음 날까지 늦춰지므로 초기 트랜치 구성이 달라진다.
     assert out_asof != out_default
+
+
+def test_staggered_output_is_labelled_as_before_costs(monkeypatch, tmp_path, capsys):
+    """감사 부록 A4: 스태거드 엔진은 비용을 떼지 않는다(net == gross). 출력이 순수익처럼 읽히면 안 된다."""
+    _run(monkeypatch, tmp_path, ["--staggered"])
+    out = capsys.readouterr().out
+    assert pead.STAGGERED_COST_LABEL == "비용 미차감(무비용)"
+    assert "비용 미차감" in out.splitlines()[0]   # 첫 줄(형태 표시)에 붙는다
+    assert "net = gross" in out
+
+
+def test_cost_charged_path_carries_no_before_costs_label(monkeypatch, tmp_path, capsys):
+    _run(monkeypatch, tmp_path, [])   # 롱온리 집중 — 측정 회전율 × 편도 0.18% 를 뗀다
+    assert "비용 미차감" not in capsys.readouterr().out
