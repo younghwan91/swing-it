@@ -23,8 +23,10 @@ from swing_it.features.fundamentals import (
     earnings_yield_panel,
     earnings_yoy_panel,
 )
+from swing_it.features.volatility import VOL_WINDOW, realized_vol_panel
 from swing_it.price_adjust import adjust_prices, read_inputs_by_year, read_shares, rebuild_adjusted_table
 from swing_it.storage import ADJUSTED_BAR_COLUMNS, DAILY_BAR_COLUMNS, _is_pg, _upsert, upsert_daily_bars_adjusted
+from swing_it.strategies.hedge import universe_market_return
 
 
 # ===========================================================================
@@ -224,6 +226,88 @@ def _old_combined_signal(
     return blend_rank([yoy, ep], [1.0 - value_weight, value_weight], value_cols=["yoy", "ep"])
 
 
+# --- M14: src/swing_it/features/volatility.py ------------------------------
+
+def _old_realized_vol_panel(
+    prices: pd.DataFrame,
+    *,
+    window: int = VOL_WINDOW,
+    close_col: str = "close",
+) -> pd.DataFrame:
+    """Lookahead-safe (code, date) panel of trailing daily-return volatility.
+
+    For each code, computes daily simple returns from the (abs) close and the
+    trailing ``window``-session standard deviation (``ddof=1``), attached to the
+    *last* day of each window so no future information leaks.
+
+    Args:
+        prices: Long rows with ``code``, ``date`` and ``close_col``. Close may be
+            signed (Kiwoom marks the day's direction with the sign); it is abs'd.
+        window: Trailing window in trading days (min-periods = ``window``, so a
+            code's first ``window`` sessions yield ``NaN``).
+        close_col: Close-price column name.
+
+    Returns:
+        Long ``code``/``date``/``vol`` DataFrame — ``vol`` is the trailing daily
+        return std (``NaN`` during warm-up). One row per input (code, date).
+    """
+    df = prices[["code", "date", close_col]].copy()
+    df["code"] = df["code"].astype(str)
+    df["date"] = df["date"].astype(str)
+    df[close_col] = df[close_col].abs()
+    df = df.sort_values(["code", "date"])
+    ret = df.groupby("code")[close_col].pct_change()
+    df["vol"] = ret.groupby(df["code"]).transform(
+        lambda s: s.rolling(window, min_periods=window).std(ddof=1)
+    )
+    return df.dropna(subset=["vol"])[["code", "date", "vol"]].reset_index(drop=True)
+
+
+# --- M14: src/swing_it/strategies/hedge.py ---------------------------------
+
+def _old_universe_market_return(
+    prices: pd.DataFrame,
+    *,
+    adv_floor: float = 0.0,
+    adv_window: int = 20,
+    close_col: str = "close",
+) -> pd.Series:
+    """Equal-weight daily return of the liquid universe — the market proxy.
+
+    With no ETF bars available, the "market" the long book is hedged against (and
+    whose −1× the inverse ETF tracks) is proxied by the cross-sectional mean daily
+    return across names clearing a trailing-ADV floor at each date.
+
+    Args:
+        prices: Long ``code``/``date``/``close`` (+ ``trade_value`` if ``adv_floor>0``).
+        adv_floor: Trailing-ADV floor (백만원); ``0`` = whole cross-section.
+        adv_window: Trailing window for the ADV filter.
+        close_col: Close column (abs'd — close may be signed).
+
+    Returns:
+        Date-indexed Series of the equal-weight market daily return.
+    """
+    df = prices[["code", "date", close_col]].copy()
+    df["code"] = df["code"].astype(str)
+    df["date"] = df["date"].astype(str)
+    df[close_col] = df[close_col].abs()
+    df = df.sort_values(["code", "date"])
+    df["ret"] = df.groupby("code")[close_col].pct_change()
+
+    if adv_floor > 0 and "trade_value" in prices.columns:
+        tv = prices[["code", "date", "trade_value"]].copy()
+        tv["code"] = tv["code"].astype(str)
+        tv["date"] = tv["date"].astype(str)
+        tv["trade_value"] = tv["trade_value"].abs()
+        tv = tv.sort_values(["code", "date"])
+        tv["adv"] = tv.groupby("code")["trade_value"].transform(
+            lambda s: s.rolling(adv_window, min_periods=adv_window).mean())
+        df = df.merge(tv[["code", "date", "adv"]], on=["code", "date"], how="left")
+        df = df[df["adv"] >= adv_floor]
+
+    return df.dropna(subset=["ret"]).groupby("date")["ret"].mean().sort_index()
+
+
 # --- M12: src/swing_it/storage.py · src/swing_it/price_adjust.py ------------
 
 def _old_upsert(
@@ -418,6 +502,71 @@ def test_m13_combined_signal_with_and_without_yoy_matches_old(value_weight: floa
     pd.testing.assert_frame_equal(built, old, check_exact=True)
     # main 은 같은 패널을 백테스트에도 넘긴다 — combined_signal 이 그걸 바꾸면 안 된다.
     pd.testing.assert_frame_equal(yoy, yoy_before, check_exact=True)
+
+
+# ===========================================================================
+# M14 — groupby().rolling() 이 종목별 람다 transform 과 비트까지 같다
+# ===========================================================================
+
+def _price_panel(index: str = "shuffled") -> pd.DataFrame:
+    rng = np.random.default_rng(27)
+    rows = []
+    for code, n in (("000660", 40), ("005930", 25), ("035720", 1), ("123456", 9)):
+        dates = pd.bdate_range("2021-01-01", periods=n).strftime("%Y-%m-%d").tolist()
+        close = 1000.0 * np.cumprod(1.0 + rng.normal(0.0, 0.02, n))
+        tv = rng.uniform(500.0, 5000.0, n)
+        for i, d in enumerate(dates):
+            sign = -1.0 if i % 3 == 0 else 1.0  # 키움 부호 표시
+            rows.append({"code": code, "date": d, "close": sign * close[i], "trade_value": tv[i]})
+    df = pd.DataFrame(rows)
+    df.loc[5, "close"] = np.nan                       # 결측 종가
+    df.loc[17, "trade_value"] = np.nan                # 결측 거래대금
+    dup = df.iloc[[10]].copy()
+    dup["close"] = dup["close"] * 1.01                # 중복 (code, date)
+    df = pd.concat([df, dup])
+    df = df.sample(frac=1.0, random_state=7)          # 입력 순서 섞기
+    if index == "shuffled":
+        df.index = np.random.default_rng(3).permutation(len(df)) + 100
+    elif index == "duplicated":
+        df.index = np.zeros(len(df), dtype=int)
+    return df
+
+
+@pytest.mark.parametrize("index", ["shuffled", "duplicated"])
+@pytest.mark.parametrize("window", [1, 3, 20, 60])
+def test_m14_realized_vol_panel_matches_old(index: str, window: int) -> None:
+    prices = _price_panel(index)
+    new = realized_vol_panel(prices, window=window)
+    old = _old_realized_vol_panel(prices, window=window)
+    pd.testing.assert_frame_equal(new, old, check_exact=True)
+
+
+def test_m14_realized_vol_panel_nan_code_and_empty_match_old() -> None:
+    prices = _price_panel("shuffled")
+    prices.loc[prices.index[:3], "code"] = None       # 종목 결측(그룹에서 빠진다)
+    pd.testing.assert_frame_equal(realized_vol_panel(prices, window=3),
+                                  _old_realized_vol_panel(prices, window=3), check_exact=True)
+    empty = prices.iloc[:0]
+    pd.testing.assert_frame_equal(realized_vol_panel(empty, window=3),
+                                  _old_realized_vol_panel(empty, window=3), check_exact=True)
+
+
+@pytest.mark.parametrize("index", ["shuffled", "duplicated"])
+@pytest.mark.parametrize("adv_window", [1, 3, 20])
+@pytest.mark.parametrize("adv_floor", [0.0, 1500.0])
+def test_m14_universe_market_return_matches_old(index: str, adv_window: int, adv_floor: float) -> None:
+    prices = _price_panel(index)
+    new = universe_market_return(prices, adv_floor=adv_floor, adv_window=adv_window)
+    old = _old_universe_market_return(prices, adv_floor=adv_floor, adv_window=adv_window)
+    pd.testing.assert_series_equal(new, old, check_exact=True)
+
+
+def test_m14_universe_market_return_nan_code_matches_old() -> None:
+    prices = _price_panel("shuffled")
+    prices.loc[prices.index[:3], "code"] = None
+    pd.testing.assert_series_equal(universe_market_return(prices, adv_floor=1500.0, adv_window=3),
+                                   _old_universe_market_return(prices, adv_floor=1500.0, adv_window=3),
+                                   check_exact=True)
 
 
 # ===========================================================================
