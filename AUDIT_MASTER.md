@@ -412,3 +412,18 @@ M11 의 (b) 안(전체 벡터화) diff 는 아래와 같다.
 - **선행 정보 방지 헬퍼**: `rolling_beta` 는 `shift(1)` 을 쓰고, `apply_switch` 는 국면을 지연시킨다. `trailing_adv`·`trailing_vol` 은 문서대로 당일을 포함·제외한다.
 - **공유 상태**: 가변 기본 인자가 없다. `price_arrays` 는 배열을 복사하고, `Ctx.vol` 은 쓰기 금지다. fork 풀은 initializer 로 입력을 받는다.
 - **src → research import**: 없다(린트 (a)).
+
+## 부록 A — 파일별 심층 리뷰(`docs/code_reviews/`)에서 추가로 나온 High
+
+이 감사를 마친 뒤 파일별 심층 리뷰에서 High 가 더 나왔다. 아래 다섯 건은 모두 크기를 아직 재지 않았다("확인 필요").
+1~3 은 고치면 게이트를 통과한 PEAD 판정 숫자가 바뀔 수 있다. GUARDRAILS 에 따라 코드 수정 PR 이 아니라
+**사전등록한 재검증**(진입 지연·청산 NaN 처리·as-of 규칙을 바꾼 결과를 원래 결과와 나란히 보고)으로 다룬다.
+그래서 `fix/audit-critical-high` 의 범위(위 H1~H3)에 넣지 않았다.
+
+| # | 위치 | 내용 | 처리 경로 |
+|---|---|---|---|
+| A1 | krx-quant-core `backtest/crosssectional.py:213` (`swing_it.engine.sim_crosssectional` 재수출) | `staggered_tranche_backtest` 가 신호일 t 종가에 진입한다. PEAD 신호는 `avail_date ≤ t` 라 당일 공시를 같은 종가에 산다. `rank_tilt_backtest` 는 t+1 진입 | core 에 `entry_lag` 인자(기본 0 = 발표 수치 보존) → 지연 1 재검증 |
+| A2 | krx-quant-core `backtest/crosssectional.py:90-91, 274-275` | `rank_tilt_backtest`·`rank_ic` 의 결성 시점 적격 조건이 청산일 종가 존재를 요구 — 보유 중 폐지 종목을 미리 뺀다 | `delisting_exit` 같은 플래그 → 재검증 |
+| A3 | `src/swing_it/strategies/pead.py:294-316`, `features/fundamentals.py:290-292` | `sw-pead`·`combined_signal` 이 `avail_date` 단일 시간축 — 정기보고서 접수일 규칙(`features/earnings_asof.py`) 미적용 | `yoy_strict_wide` 경로로 재검증 |
+| A4 | `src/swing_it/strategies/pead.py:318-334` | `sw-pead --staggered` 출력이 무비용인데 표시가 없다 | 출력 라벨 또는 회전율 × 편도 비용 사후 차감 |
+| A5 | `scripts/check_guardrails.py:143, 225, 272, 975` | 규칙 (d)(f)(g)(h)에 위반 주입 시험이 없다(GUARDRAILS §4.5) | `tests/test_check_guardrails.py` 에 규칙별 주입·거짓 양성 시험 |
