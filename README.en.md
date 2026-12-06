@@ -76,6 +76,7 @@ The 8-check gate, 11-stage pipeline, repository layout, environment variables an
 | [`docs/guide.md`](docs/guide.md) | Alpha screening framework, repository layout, settings, and development commands |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Data flow, module dependency graph, DB / environment variable / external API interfaces |
 | [`AUDIT_MASTER.md`](AUDIT_MASTER.md) | Static code audit findings and graded patch roadmap |
+| [`ROADMAP.md`](ROADMAP.md) | Remaining audit work by priority, tracking issues, and next architecture steps |
 | [`AGENTS.md`](AGENTS.md) | Instructions for coding agents (`CLAUDE.md` links to this file) |
 | [`docs/alpha-research.md`](docs/alpha-research.md) | Full verdict logs, gate architecture, edge anatomy, guardrail lints, data schema |
 | [`docs/GUARDRAILS.md`](docs/GUARDRAILS.md) | Canonical research discipline — pre-registration template & definition of done |
