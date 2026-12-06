@@ -32,6 +32,12 @@
 - 린트: `uv run --extra dev ruff check src/ tests/ research/ scripts/ examples/` (CI 와 같은 범위)
 - 가드레일 린트: `uv run python scripts/check_guardrails.py` (CI 단계). 규칙을 고치면 `tests/test_check_guardrails.py` 에
   위반을 주입하는 테스트를 같이 넣는다(통과만 보는 테스트는 규칙이 죽어도 초록이었다 — GUARDRAILS §4.5).
+- pre-commit: `uvx pre-commit install` 한 번, 전체 검사는 `uvx pre-commit run --all-files`(CI `pre-commit` 잡과 같다). 훅은 읽기만 한다 —
+  ruff-format·공백 정리 같은 고치는 훅을 더하지 않는다(원장 손편집이 된다). ruff 를 올리면 `.pre-commit-config.yaml` 의 `rev` 도 같이 올린다
+  (`tests/test_ci_config.py` 가 어긋나면 실패).
+- 타입 검사: `uv run --extra dev --with mypy==2.4.1 mypy`(CI `typecheck` 잡, 설정은 pyproject `[tool.mypy]`). mypy 는 extras 에 없다.
+  `[[tool.mypy.overrides]]` 의 `ignore_errors` 면제 목록은 줄어들기만 한다 — 새 모듈을 넣지 않는다.
+- CI 잡 이름(`pipeline-mutations`·`test (3.11|3.12|3.13)`·`research`·`check-identity`)은 main 의 필수 상태 검사다. 바꾸면 모든 PR 이 막힌다.
 - DB(TimescaleDB `kr_quant`, **읽기 전용**): `set -a; . ~/git/quant-airflow/.env; set +a` 뒤 `$KR_QUANT_DB`,
   psycopg2 는 `--extra pg`, 연결은 `con.set_session(readonly=True)`. 수집·스키마 변경은 quant-airflow 소관 — 거기에 요청한다.
 - 모의매매 (fcs): `uv run --with numba --extra pg python research/paper/leader_paper.py` — 하루 한 번,

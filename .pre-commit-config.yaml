@@ -1,0 +1,35 @@
+# 로컬 커밋 전 검사. 설치: `pre-commit install`. 전체 실행: `pre-commit run --all-files` (CI `pre-commit` 잡과 같다).
+#
+# 파일을 고치는 훅(ruff-format, end-of-file-fixer, trailing-whitespace 등)은 넣지 않는다. 저장소 전체를 휘젓고,
+# 덧붙이기 전용 원장(TRIALS.jsonl, RUNS.jsonl, PIPELINE.jsonl, research/paper/)은 손으로 고치면 안 된다.
+# 아래 훅은 전부 읽기만 한다. 고치는 훅을 더하면 원장을 exclude 에 넣는다.
+#
+# ruff rev 는 pyproject dev extra 의 `ruff==` 핀과 같아야 한다 — tests/test_ci_config.py 가 지킨다.
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.2
+    hooks:
+      - id: ruff-check
+        # CI 린트와 같은 범위: ruff check src/ tests/ research/ scripts/ examples/
+        files: ^(src|tests|research|scripts|examples)/
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: ["--maxkb=2048"]
+
+  - repo: local
+    hooks:
+      # 가드레일 린트(표준 라이브러리만). 트리 전체를 보므로 파일 목록을 넘기지 않고 한 번만 돈다.
+      - id: guardrails
+        name: guardrails (scripts/check_guardrails.py)
+        entry: python scripts/check_guardrails.py
+        language: system
+        pass_filenames: false
+        types: [python]

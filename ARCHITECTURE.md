@@ -40,7 +40,8 @@ tests/                   평면 test_*.py 70여 개 + golden/(골든·생성기)
 examples/                합성 데이터 데모 2개 (DB 불요)
 docs/                    guide·PIPELINE·GUARDRAILS·alpha-research·전략 문서·images/
 deploy/crontab.simnode   평일 07:43 모의매매 크론 (fcs 워크트리 스크립트를 실행)
-.github/workflows/       ci.yml(3잡), commit-identity.yml
+.github/workflows/       ci.yml(5잡), commit-identity.yml
+.pre-commit-config.yaml  로컬 커밋 전 검사(ruff·YAML·TOML·비밀키·큰 파일·가드레일 린트). CI `pre-commit` 잡과 같다
 ```
 
 ## 3. 데이터 흐름
@@ -139,13 +140,15 @@ news.labelset ──► news.prompt
 | `scripts/check_guardrails.py` | CI 가드레일 린트(표준 라이브러리만) |
 | `scripts/check_pipeline_mutations.py [--spec …]` | 가드를 하나씩 지웠을 때 지정 시험이 정말 빨개지는지 확인 |
 
-**CI** (`.github/workflows/ci.yml`)
+**CI** (`.github/workflows/ci.yml`) — 권한은 `contents: read`, 같은 PR 의 이전 실행은 취소(`concurrency`), 잡마다 `timeout-minutes`. 필수 상태 검사 이름(`pipeline-mutations`·`test (3.x)`·`research`·`check-identity`)과 ruff 핀·훅 범위의 일치는 `tests/test_ci_config.py` 가 지킨다.
 
 | 잡 | 파이썬 | 내용 |
 |---|---|---|
-| `pipeline-mutations` | 3.12 | `.[dev]` 설치 → `check_pipeline_mutations.py` (변이 92개) |
+| `pipeline-mutations` | 3.12 | `.[dev]` 설치 → `check_pipeline_mutations.py` (변이 93개) |
 | `test` | 3.11·3.12·3.13 | `ruff check src/ tests/ research/ scripts/ examples/` → `check_guardrails.py` → `pytest -q` |
 | `research` | 3.12 | `.[dev,ml]` + core `@8286e3e[portfolio]` + cvxpy·clarabel → ML·PEAD 최적화·북 시험, **건너뛰면 실패** → 코어 변이 3개 |
+| `typecheck` | 3.12 | `.[dev]` + `mypy==2.4.1` → `mypy` (설정은 pyproject `[tool.mypy]`, 면제 목록은 줄어들기만 한다) |
+| `pre-commit` | 3.12 | `pre-commit==4.2.0` → `pre-commit run --all-files` (`.pre-commit-config.yaml`, 원장 비교 때문에 `fetch-depth: 0`) |
 | `commit-identity` | — | 작성자·커미터 이메일 허용 목록 |
 
 ## 6. 외부 인터페이스 명세
