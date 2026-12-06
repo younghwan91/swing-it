@@ -131,9 +131,65 @@ def check_no_literal_verdict() -> list[str]:
 # (d) earnings 는 정정공시가 새 행으로 쌓이는 버전 테이블이라(PK 에 knowledge_date),
 # 그냥 SELECT 하면 (code, period)당 행이 여럿이 되어 하류 패널이 조용히 중복된다.
 # storage.read_earnings() 가 as-of 로 한 버전만 고르는 유일한 정문이다.
-# SELECT ... FROM earnings 한 줄 형태만 잡는다 — "from earnings drift" 같은 산문이
-# 걸리면 규칙이 소음이 되어 아무도 안 본다.
-_RAW_EARNINGS = re.compile(r"\bSELECT\b.*\bFROM\s+earnings\b", re.IGNORECASE)
+#
+# (d)(g) 공용 탐지(2026-12, #23). 예전에는 한 줄에 SELECT 와 FROM <표> 가 같이 있어야 잡았다 — 여러 줄 SQL·
+# JOIN <표>·스키마 접두(public.earnings)·인용 표 이름("earnings")을 전부 놓쳤다. 이제 (g2)처럼 줄을 넘어 보되
+# **문자열 상수(AST) 안으로 한정**한다. 주석과 독스트링·식 문장 문자열은 산문이라 보지 않는다 — "from earnings
+# drift" 같은 산문이 걸리면 규칙이 소음이 되어 아무도 안 본다. 문자열 하나에서 두 모양을 찾는다:
+#   ① SELECT 뒤 어디든 FROM/JOIN <표> (대소문자 무시, 여러 줄 포함)
+#   ② SELECT 가 다른 조각에 있는 대문자 FROM/JOIN <표> 조각("SELECT " + cols + " FROM daily_bars")
+# f-string 은 리터럴 조각을 잇고 {…} 자리를 '_' 로 채워 본다.
+# 못 보는 것(tests/test_check_guardrails.py 가 고정): f-string·변수로 넣은 표 이름(f"… from {V2}"), 소문자 조각을
+# + 로 이은 SQL. 표 이름을 변수로 숨기는 읽기는 이 규칙 밖이다.
+_SQL_FROM = r"\b(?:FROM|JOIN)\s+"
+_SQL_SCHEMA = r'(?:"?\w+"?\.)?"?'
+
+
+def _sql_read_patterns(table: str) -> tuple[re.Pattern[str], ...]:
+    """``table``(정규식)을 읽는 SQL 의 두 모양. 매치의 ``at`` 그룹이 FROM/JOIN 자리다."""
+    at = f"(?P<at>{_SQL_FROM}{_SQL_SCHEMA}{table})"
+    return (re.compile(r"\bSELECT\b[\s\S]*?" + at, re.IGNORECASE),
+            re.compile(r"(?<!DELETE )" + at))
+
+
+def _string_constants(tree: ast.Module):
+    """파일의 문자열 상수를 ``(줄, 텍스트)`` 로 낸다. 식 문장 문자열(독스트링 포함)은 산문이라 뺀다."""
+    prose: set[int] = set()
+    parts: set[int] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Expr) and isinstance(n.value, (ast.Constant, ast.JoinedStr)):
+            prose.add(id(n.value))
+        if isinstance(n, ast.JoinedStr):
+            parts.update(id(v) for v in n.values)
+    for n in ast.walk(tree):
+        if id(n) in prose or id(n) in parts:
+            continue
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            yield n.lineno, n.value
+        elif isinstance(n, ast.JoinedStr):
+            yield n.lineno, "".join(
+                v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else "_" for v in n.values)
+
+
+def _sql_read_lines(p: Path, patterns: tuple[re.Pattern[str], ...]) -> list[int]:
+    """``patterns`` 중 하나가 걸린 문자열 상수의 FROM/JOIN 줄 번호들."""
+    text = p.read_text(encoding="utf-8")
+    try:
+        strings = list(_string_constants(ast.parse(text)))
+    except SyntaxError:
+        # 파싱이 안 되면(이 파이썬이 모르는 문법) 줄 단위로 본다. 주석 줄은 건너뛴다. 파싱 실패 보고는 규칙 (k) 몫이다.
+        strings = [(i, line) for i, line in enumerate(text.splitlines(), 1) if not line.lstrip().startswith("#")]
+    hits: set[int] = set()
+    for lineno, s in strings:
+        for pat in patterns:
+            m = pat.search(s)
+            if m:
+                hits.add(lineno + s[: m.start("at")].count("\n"))
+                break
+    return sorted(hits)
+
+
+_RAW_EARNINGS = _sql_read_patterns(r"earnings\b")
 _EARNINGS_READ_EXEMPT = {
     "src/swing_it/storage.py",          # 정문 자신 + 스키마 문자열
     "tests/test_earnings_asof.py",      # 정문의 테스트 — 버전이 실제로 쌓이는지 직접 확인해야 한다
@@ -145,17 +201,14 @@ def check_no_raw_earnings_select() -> list[str]:
     out = []
     for p in _iter_py(REPO):
         rel = p.relative_to(REPO).as_posix()
-        if rel in _EARNINGS_READ_EXEMPT or rel.startswith(".venv/"):
+        if rel in _EARNINGS_READ_EXEMPT:
             continue
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-            if line.lstrip().startswith("#"):
-                continue
-            if _RAW_EARNINGS.search(line):
-                out.append(
-                    f"[earnings] {rel}:{i} — earnings 를 직접 SELECT 했다. "
-                    f"신호는 swing_it.features.earnings_asof.load_yoy_strict, 그 밖에는 "
-                    f"swing_it.storage.read_earnings 를 쓸 것 (정정공시 버전이 중복 행으로 새어나온다)."
-                )
+        for i in _sql_read_lines(p, _RAW_EARNINGS):
+            out.append(
+                f"[earnings] {rel}:{i} — earnings 를 직접 SELECT 했다. "
+                f"신호는 swing_it.features.earnings_asof.load_yoy_strict, 그 밖에는 "
+                f"swing_it.storage.read_earnings 를 쓸 것 (정정공시 버전이 중복 행으로 새어나온다)."
+            )
     return out
 
 
@@ -241,7 +294,8 @@ def check_gates_use_shared_harness() -> list[str]:
 # (g) 가격 테이블도 storage 정문(read_prices)으로만 읽는다. 직접 SELECT 하면 유니버스를
 # 좁히는 WHERE 가 조용히 들어가고, 생존편향은 검증 스택이 못 잡는다 — walk-forward·
 # 음성대조·fragility 는 전부 넘겨받은 트레이드만 보기 때문이다(GUARDRAILS §4 공백 2).
-_RAW_PRICES = re.compile(r"\bSELECT\b.*\bFROM\s+(daily_bars_adjusted|daily_bars)\b", re.I)
+# 표 이름은 daily_bars 로 시작하는 전부다(daily_bars_adjusted·daily_bars_raw·daily_bars_adj_v2 …). 탐지 방식은 (d) 위 주석.
+_RAW_PRICES = _sql_read_patterns(r"daily_bars\w*")
 _PRICE_READ_EXEMPT = {
     "src/swing_it/storage.py",        # 정문 자신 + 스키마 문자열
     "src/swing_it/price_adjust.py",   # 조정가 테이블을 *만드는* 쪽 — 정문의 상류
@@ -251,6 +305,20 @@ _PRICE_READ_EXEMPT = {
     "tests/test_read_prices_guard.py",  # 정문의 가드 자체를 검사 — 원자료를 봐야 한다
     "tests/test_price_adjust.py",       # 조정 로직 검사 — 조정 전/후를 직접 비교한다
 }
+# (g) 면제 목록. **2026-12-07 규칙을 넓혔을 때(#23 — 여러 줄·JOIN·daily_bars_* 표) 새로 드러난 파일만 있고, 줄어들기만
+# 한다** — tests/test_check_guardrails.py 가 기준 브랜치의 목록과 맞댄다. 새 파일에는 면제가 없다.
+PRICE_READ_GRANDFATHER = frozenset({
+    # 끝난 PEAD 최적화 러너(PIPELINE_GRANDFATHER). daily_bars_raw 원 종가 — 재현이 바이트 동일해야 해서 고치지 않는다.
+    # 같은 읽기가 뒤에 정문 storage.read_seam_sources 로 옮겨졌다.
+    "research/experiments/pead_optimizer_po2.py",
+    # 끝난 PEAD 최적화 러너(PIPELINE_GRANDFATHER). daily_bars_adj_v2 종가 — 보고만 하는 민감도, 정문에 날짜 창이 없다.
+    "research/experiments/pead_optimizer_po4.py",
+    # smallcap 표본 거래 재계산(검증). 패널을 거치지 않고 종목·탐색 절반 날짜 창의 v2 행을 일부러 원 DB 에서 다시 읽는다.
+    # 정문 read_prices 는 표 전체(잠금 절반 포함)를 읽는다. 폐지 포함은 smallcap_lib.load_explore_panel 이 단언한다.
+    "research/experiments/smallcap_recheck.py",
+    # 읽기 전용 대조 도구(PIPELINE_GRANDFATHER). daily_bars_raw 의 종목별 날짜 범위(min·max 집계)만 본다 — 가격 패널이 아니다.
+    "scripts/compare_price_adjust.py",
+})
 
 # 상장 마스터(stocks)와의 INNER JOIN 은 **WHERE 절 없이도** 폐지 종목을 떨군다.
 # stocks 는 현재 상장 종목만 담는 마스터이고 폐지분은 delisted_stocks 에 따로 있기
@@ -274,17 +342,14 @@ def check_no_raw_price_select() -> list[str]:
     out = []
     for p in _iter_py(REPO):
         rel = p.relative_to(REPO).as_posix()
-        if rel in _PRICE_READ_EXEMPT or rel.startswith(".venv/"):
+        if rel in _PRICE_READ_EXEMPT or rel in PRICE_READ_GRANDFATHER:
             continue
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-            if line.lstrip().startswith("#"):
-                continue
-            if _RAW_PRICES.search(line):
-                out.append(
-                    f"[universe] {rel}:{i} — 가격 테이블을 직접 SELECT 했다. "
-                    f"swing_it.storage.read_prices() 를 쓸 것 (상장폐지 종목 포함을 "
-                    f"로딩 시점에 검사한다)."
-                )
+        for i in _sql_read_lines(p, _RAW_PRICES):
+            out.append(
+                f"[universe] {rel}:{i} — 가격 테이블을 직접 SELECT 했다. "
+                f"swing_it.storage.read_prices() 를 쓸 것 (상장폐지 종목 포함을 "
+                f"로딩 시점에 검사한다)."
+            )
     return out
 
 
