@@ -629,6 +629,89 @@ find = "        if _end_may_be_none(end, cli_none):\n"
 replace = "        if False:\n"
 
 [[mutation]]
+id = "lint-raw-earnings-rule-dead"
+why = "earnings 를 정문 밖에서 읽어도 CI 가 모르면 정정공시 버전이 중복 행으로 새어나온다"
+guards = ["tests/test_check_guardrails.py::test_rule_d_catches_raw_earnings_reads"]
+file = "scripts/check_guardrails.py"
+find = "        for i in _sql_read_lines(p, _RAW_EARNINGS):"
+replace = "        for i in ():"
+
+[[mutation]]
+id = "lint-raw-price-rule-dead"
+why = "가격 표를 정문 밖에서 읽으면 폐지 종목이 조용히 빠져도 검증 스택이 못 잡는다"
+guards = ["tests/test_check_guardrails.py::test_rule_g_catches_raw_price_reads"]
+file = "scripts/check_guardrails.py"
+find = "        for i in _sql_read_lines(p, _RAW_PRICES):"
+replace = "        for i in ():"
+
+[[mutation]]
+id = "lint-raw-read-single-line-only"
+why = "SELECT 와 FROM 이 다른 줄에 있는 SQL 을 못 보던 예전 구멍이 돌아온다"
+guards = ["tests/test_check_guardrails.py::test_rule_d_catches_raw_earnings_reads",
+          "tests/test_check_guardrails.py::test_rule_g_catches_raw_price_reads"]
+file = "scripts/check_guardrails.py"
+find = 'r"\bSELECT\b[\s\S]*?"'
+replace = 'r"\bSELECT\b.*?"'
+
+[[mutation]]
+id = "lint-raw-read-ignores-join"
+why = "JOIN 으로 붙인 가격·실적 표를 못 본다"
+guards = ["tests/test_check_guardrails.py::test_rule_d_catches_raw_earnings_reads",
+          "tests/test_check_guardrails.py::test_rule_g_catches_raw_price_reads"]
+file = "scripts/check_guardrails.py"
+find = '_SQL_FROM = r"\b(?:FROM|JOIN)\s+"'
+replace = '_SQL_FROM = r"\bFROM\s+"'
+
+[[mutation]]
+id = "lint-raw-price-tables-narrow"
+why = "daily_bars_raw·daily_bars_adj_v2 를 정문 없이 읽어도 통과한다"
+guards = ["tests/test_check_guardrails.py::test_rule_g_catches_raw_price_reads"]
+file = "scripts/check_guardrails.py"
+find = '_RAW_PRICES = _sql_read_patterns(r"daily_bars\w*")'
+replace = '_RAW_PRICES = _sql_read_patterns(r"daily_bars(?:_adjusted)?\b")'
+
+[[mutation]]
+id = "lint-raw-read-flags-docstrings"
+why = "독스트링 산문까지 걸면 규칙이 소음이 되어 아무도 안 본다"
+guards = ["tests/test_check_guardrails.py::test_rule_d_g_ignore_prose_and_writes"]
+file = "scripts/check_guardrails.py"
+find = "            prose.add(id(n.value))"
+replace = "            pass"
+
+[[mutation]]
+id = "lint-raw-price-not-in-main"
+why = "규칙 함수가 살아 있어도 main() 이 안 부르면 CI 는 초록이다"
+guards = ["tests/test_check_guardrails.py::test_main_is_wired_to_rules_d_f_g_h"]
+file = "scripts/check_guardrails.py"
+find = "    violations += check_no_raw_price_select()\n"
+replace = ""
+
+[[mutation]]
+id = "lint-shared-harness-rule-dead"
+why = "게이트가 자체 배터리를 짜면 음성대조·비용 2배 중 빠진 게 드러나지 않는다"
+guards = ["tests/test_check_guardrails.py::test_rule_f_catches_a_gate_with_its_own_battery"]
+file = "scripts/check_guardrails.py"
+find = "        if _USES_HARNESS.search(p.read_text(encoding=\"utf-8\")):"
+replace = "        if True:"
+
+[[mutation]]
+id = "lint-orphan-verdict-rule-dead"
+why = "러너 없는 판정이 재현 불가를 선언하지 않고 남는다"
+guards = ["tests/test_check_guardrails.py::test_rule_h_catches_an_unregistered_verdict",
+          "tests/test_check_guardrails.py::test_rule_h_catches_a_registered_verdict_whose_runner_is_gone"]
+file = "scripts/check_guardrails.py"
+find = "        if _IRREPRODUCIBLE_MARKER in verdict.read_text(encoding=\"utf-8\"):"
+replace = "        if True:"
+
+[[mutation]]
+id = "lint-orphan-verdict-runner-unchecked"
+why = "러너 파일을 지워도 등록만 남아 있으면 판정이 코드 없이 선다"
+guards = ["tests/test_check_guardrails.py::test_rule_h_catches_a_registered_verdict_whose_runner_is_gone"]
+file = "scripts/check_guardrails.py"
+find = "        if runner and (EXPERIMENTS / runner).exists():"
+replace = "        if runner:"
+
+[[mutation]]
 id = "periodic-required-from-back-to-2019q1"
 why = "새 연구 기본이 옛 값이면 end 2019-04~05 로 잘랐을 때 2018Q4 값이 더 일찍 보인다 — 과거가 end 에 달린다"
 guards = ["tests/test_book_units.py::test_truncation_identity_holds_at_the_2018q4_seam_only_with_the_new_default"]

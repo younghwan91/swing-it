@@ -68,6 +68,22 @@ def _asof_yoy(ea: pd.DataFrame, dates: pd.Series, value_col: str) -> pd.DataFram
     return pd.concat(frames, ignore_index=True)
 
 
+def _ymd(col: pd.Series) -> pd.Series:
+    """``YYYYMMDD``·``YYYY-MM-DD`` (문자열·날짜 객체) 열 → datetime. 결측(``None``·NaN·NaT)은 NaT.
+
+    ``astype(str)`` 은 DB 의 NULL 을 ``"None"`` 글자로 바꿔 ``to_datetime(format=…)`` 이 ``ValueError`` 로
+    죽었다 — 바로 다음의 ``dropna`` 가 거를 기회가 없었다(#26 M10). 결측만 가리고 나머지 값은 예전과 같은
+    문자열로 파싱하므로, 결측이 없는 입력의 결과는 그대로다. 형식이 틀린 값은 여전히 ``ValueError`` 다.
+
+    Args:
+        col: 날짜 열.
+
+    Returns:
+        같은 인덱스의 datetime 열.
+    """
+    return pd.to_datetime(col.astype(str).str.replace("-", "").where(col.notna()), format="%Y%m%d")
+
+
 def earnings_yoy_panel(
     earnings: pd.DataFrame,
     trading_dates: list[str],
@@ -133,7 +149,7 @@ def earnings_yoy_panel(
         return frame.sort_values(["_avail", tie_col], kind="stable")
 
     ea = earnings[cols].copy()
-    ea["_avail"] = pd.to_datetime(ea[avail_col].astype(str).str.replace("-", ""), format="%Y%m%d")
+    ea["_avail"] = _ymd(ea[avail_col])
     ea = by_avail(ea.dropna(subset=["_avail", value_col]))
 
     if knowledge_col is None:
@@ -142,8 +158,7 @@ def earnings_yoy_panel(
             out["date"] = out["date"].dt.strftime("%Y-%m-%d")
         return out
 
-    ea["_know"] = pd.to_datetime(
-        ea[knowledge_col].astype(str).str.replace("-", ""), format="%Y%m%d")
+    ea["_know"] = _ymd(ea[knowledge_col])
     ea = ea.dropna(subset=["_know"])
     # 이 행을 실제로 쓸 수 있게 된 날. 늦게 수집된 공시(_know > _avail)도 여기서 걸린다.
     ea["_valid_from"] = ea[["_avail", "_know"]].max(axis=1)
@@ -162,6 +177,9 @@ def earnings_yoy_panel(
         return out
 
     bounds = [dates.min()] + [e for e in events if dates.min() < e <= dates.max()]
+    # 두 부분집합은 구간과 무관하다 — 구간마다 불리언 인덱싱으로 다시 복사하지 않고 한 번만 만든다.
+    plain_rows = ea[plain]
+    versioned_rows = ea[~plain]
     frames = []
     for i, lo in enumerate(bounds):
         hi = bounds[i + 1] if i + 1 < len(bounds) else None
@@ -173,11 +191,10 @@ def earnings_yoy_panel(
         # 시점으로 거르면 구간 *안에서* 공시되는 최신 분기까지 잘려나간다 — 정정 하나가
         # 무관한 과거 날짜의 값을 바꿔버린다(실측으로 잡음). 그래서 평범한 행은 전부
         # 넘기고 날짜별 게이팅은 아래 merge_asof 에 맡긴다.
-        versioned = ea[~plain]
-        versioned = versioned[versioned["_know"] <= seg.iloc[0]]
+        versioned = versioned_rows[versioned_rows["_know"] <= seg.iloc[0]]
         if not versioned.empty:
             versioned = versioned.sort_values("_know").drop_duplicates(subset=keys, keep="last")
-        known = pd.concat([ea[plain], versioned], ignore_index=True)
+        known = pd.concat([plain_rows, versioned], ignore_index=True)
         seg = seg.reset_index(drop=True)
         if known.empty:
             # 아직 아무 공시도 모르는 구간. 행을 빼면 안 된다 — 기본 경로는 첫 공시
@@ -278,6 +295,7 @@ def combined_signal(
     trading_dates: list[str],
     *,
     value_weight: float = 0.25,
+    yoy: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """The validated tradeable signal: PEAD (YoY growth) ⊕ value (E/P), blended.
 
@@ -296,11 +314,15 @@ def combined_signal(
         value_weight: Weight on the E/P value leg (growth leg gets the rest).
             0.25 is the validated default — enough to lift regime persistence
             without diluting the growth signal's net Sharpe.
+        yoy: 이미 만든 ``earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates)``.
+            ``sw-pead`` 처럼 호출자가 같은 패널을 이미 가지고 있으면 넘겨서 두 번 만들지 않는다.
+            ``None`` 이면 여기서 만든다(기존 동작). 다른 입력으로 만든 패널을 넘기면 결과가 달라진다.
 
     Returns:
         Long ``code``/``date``/``signal`` DataFrame ready for ``pead_backtest``.
     """
-    yoy = earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates)
+    if yoy is None:
+        yoy = earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates)
     annual = earnings[earnings["period"].astype(str).str.endswith("Q4")]
     ep = earnings_yield_panel(annual, market_cap)
     return blend_rank([yoy, ep], [1.0 - value_weight, value_weight], value_cols=["yoy", "ep"])

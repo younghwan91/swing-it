@@ -86,3 +86,18 @@ def test_combined_signal_wires_growth_and_value():
     # Both codes present with a finite blended signal; A (higher growth) ranks above B.
     s = sig.set_index("code")["signal"]
     assert s.notna().all() and s.loc["A"] > s.loc["B"]
+
+
+def test_null_avail_or_knowledge_date_rows_are_dropped_not_a_crash():
+    """#26 M10: DB NULL 이 ``"None"`` 글자로 바뀌어 ``to_datetime`` 이 터지던 것 — 이제 NaT 로 걸러진다."""
+    dates = ["2022-05-15", "2022-05-16"]
+    earnings = pd.DataFrame({"code": ["A", "A"], "avail_date": ["20220515", None], "yoy": [1.26, 9.9]})
+    panel = earnings_yoy_panel(earnings, dates).set_index("date")
+    assert panel.loc["2022-05-16", "yoy"] == 1.26
+    # 정정 버전 경로(knowledge_col)도 같은 방식으로 NULL 수집일 행을 거른다.
+    versioned = pd.DataFrame({
+        "code": ["A", "A"], "period": ["2022Q1", "2022Q2"],
+        "avail_date": ["2022-05-15", "2022-05-16"], "knowledge_date": ["2022-05-15", None],
+        "yoy": [1.26, 9.9]})
+    panel = earnings_yoy_panel(versioned, dates, knowledge_col="knowledge_date").set_index("date")
+    assert panel.loc["2022-05-16", "yoy"] == 1.26

@@ -53,9 +53,11 @@ def realized_vol_panel(
     df[close_col] = df[close_col].abs()
     df = df.sort_values(["code", "date"])
     ret = df.groupby("code")[close_col].pct_change()
-    df["vol"] = ret.groupby(df["code"]).transform(
-        lambda s: s.rolling(window, min_periods=window).std(ddof=1)
-    )
+    # 종목별 파이썬 람다 대신 groupby-rolling 한 번. 같은 rolling 커널이 종목 경계에서 상태를 새로 시작하므로
+    # 값이 같다(tests/test_perf_equivalence.py 가 옛 transform 과 정확 일치로 고정).
+    # df 가 code·date 로 정렬돼 있어 droplevel 한 인덱스 순서가 df 와 같다. 빈 입력은 옛 transform 처럼 빈 float 열.
+    vol = ret.groupby(df["code"]).rolling(window, min_periods=window).std(ddof=1) if len(df) else ret
+    df["vol"] = vol.droplevel(0) if vol.index.nlevels > df.index.nlevels else vol
     return df.dropna(subset=["vol"])[["code", "date", "vol"]].reset_index(drop=True)
 
 

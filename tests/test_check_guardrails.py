@@ -395,8 +395,12 @@ def test_grandfather_lists_never_grow(lint):
             pytest.fail(f"기준 {base} 가 없다 — CI 는 fetch-depth: 0 으로 받는다")
         pytest.skip(f"기준 {base} 가 없다")
     tree = ast.parse(shown.stdout)
-    for name in ("PIPELINE_GRANDFATHER", "PIPELINE_GRANDFATHER_ELSEWHERE", "PIPELINE_LOGS_GRANDFATHER"):
-        allowed = ast.literal_eval(lint._module_constant(tree, name).args[0])
+    for name in ("PIPELINE_GRANDFATHER", "PIPELINE_GRANDFATHER_ELSEWHERE", "PIPELINE_LOGS_GRANDFATHER",
+                 "PRICE_READ_GRANDFATHER"):
+        base_node = lint._module_constant(tree, name)
+        if base_node is None and name == "PRICE_READ_GRANDFATHER":
+            continue        # #23 이 처음 만드는 목록이다. 기준에 생긴 뒤로는 기준과 맞댄다.
+        allowed = ast.literal_eval(base_node.args[0])
         assert getattr(lint, name) <= allowed, (name, getattr(lint, name) - allowed)
 
 
@@ -416,6 +420,7 @@ def test_new_ml_style_runner_is_not_grandfathered(lint, tmp_path, monkeypatch):
 def test_grandfather_entries_on_main_exist(lint):
     """지운 파일의 면제를 남겨 두면 같은 이름으로 새 러너를 면제 없이 넣을 수 있다."""
     assert [n for n in lint.PIPELINE_GRANDFATHER if not (lint.REPO / n).is_file()] == []
+    assert [n for n in lint.PRICE_READ_GRANDFATHER if not (lint.REPO / n).is_file()] == []
 
 
 def test_grandfathered_logs_folders_exist_or_live_on_fcs(lint):
@@ -748,6 +753,207 @@ def test_rule_g2_allows_supply_demand_without_the_join(lint, tmp_path, monkeypat
     )
     monkeypatch.setattr(lint, "REPO", tmp_path)
     assert lint.check_no_survivor_only_join() == []
+
+
+# --- (d)(g) 정문 밖 SQL 읽기 ----------------------------------------------------
+#
+# 이 파일도 (d)(g) 의 스캔 대상이다. 그래서 위반 모양은 표 이름 자리에 TBL 을 두고 실행 때 바꿔 넣는다 — 이 파일의
+# 문자열 상수에는 진짜 표 이름이 붙은 FROM/JOIN 이 없다. 예전 규칙은 한 줄에 SELECT 와 FROM <표> 가 같이 있어야 잡았다.
+
+_SQL_READS = {
+    "one_line": 'Q = "SELECT code, close FROM TBL WHERE date >= ?"\n',
+    "multi_line_lower": 'Q = """\n    select code, close\n    from TBL\n    where date >= ?\n"""\n',
+    "join": 'Q = """\n    SELECT s.code, b.close\n    FROM delisted_stocks s\n    JOIN TBL b ON b.code = s.code\n"""\n',
+    "left_join_lower": 'Q = "select s.code from delisted_stocks s left join TBL b on b.code = s.code"\n',
+    "schema": 'Q = "SELECT code FROM public.TBL"\n',
+    "quoted": "Q = 'SELECT code FROM \"public\".\"TBL\"'\n",
+    "implicit_concat": 'Q = ("SELECT code, close "\n     "FROM TBL "\n     "WHERE date >= ?")\n',
+    "f_string": 'def q(cols):\n    return f"SELECT {cols} FROM TBL WHERE code = %s"\n',
+    "plus_fragment": 'def q(cols):\n    return "SELECT " + cols + " FROM TBL"\n',
+    "in_call": 'def load(con):\n    return con.execute(\n        "SELECT code, close "\n        "FROM TBL"\n    ).fetchall()\n',
+}
+
+# 산문·쓰기는 잡지 않는다 — 거짓 양성이 많으면 규칙이 안 살아남는다
+_SQL_NOT_READS = {
+    "module_docstring": '"""SELECT code FROM TBL 는 쓰지 않는다 — 정문을 쓴다."""\n',
+    "function_docstring": 'def f():\n    """select eps\n    from TBL 대신 정문을 쓴다."""\n    return 1\n',
+    "comment": "# SELECT code FROM TBL\nx = 1\n",
+    "inline_comment": "x = 1  # SELECT code FROM TBL\n",
+    "bare_string_statement": 'x = 1\n"""SELECT * FROM TBL"""\n',
+    "prose_value": 'MSG = "returns from TBL drift are small"\n',
+    "delete": 'Q = "DELETE FROM TBL WHERE code = ?"\n',
+}
+
+# 못 잡는 것 — scripts/check_guardrails.py (d) 위 주석과 같은 목록이다. 이 시험이 빨개지면 주석도 고친다.
+_SQL_KNOWN_LIMITS = {
+    "table_in_variable": 'T = "TBL"\nQ = f"select code from {T}"\n',
+    "lower_fragments": 'def q(c):\n    return "select " + c + " from TBL"\n',
+}
+
+_PRICE_TABLES = ("daily_bars", "daily_bars_adjusted", "daily_bars_raw", "daily_bars_adj_v2")
+
+
+def _run_sql_rule(lint, tmp_path, monkeypatch, rule, source, table, name="research/signals/loader.py"):
+    monkeypatch.setattr(lint, "REPO", tmp_path)
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source.replace("TBL", table), encoding="utf-8")
+    check = lint.check_no_raw_earnings_select if rule == "d" else lint.check_no_raw_price_select
+    return check()
+
+
+@pytest.mark.parametrize("shape", sorted(_SQL_READS))
+def test_rule_d_catches_raw_earnings_reads(lint, tmp_path, monkeypatch, shape):
+    out = _run_sql_rule(lint, tmp_path, monkeypatch, "d", _SQL_READS[shape], "earnings")
+    assert len(out) == 1 and "[earnings]" in out[0] and "read_earnings" in out[0], out
+
+
+@pytest.mark.parametrize("table", _PRICE_TABLES)
+@pytest.mark.parametrize("shape", sorted(_SQL_READS))
+def test_rule_g_catches_raw_price_reads(lint, tmp_path, monkeypatch, shape, table):
+    out = _run_sql_rule(lint, tmp_path, monkeypatch, "g", _SQL_READS[shape], table)
+    assert len(out) == 1 and "[universe]" in out[0] and "read_prices" in out[0], out
+
+
+@pytest.mark.parametrize("rule,table", [("d", "earnings"), ("g", "daily_bars_raw")])
+def test_rule_d_g_point_at_the_from_line_of_multi_line_sql(lint, tmp_path, monkeypatch, rule, table):
+    out = _run_sql_rule(lint, tmp_path, monkeypatch, rule, _SQL_READS["multi_line_lower"], table)
+    assert len(out) == 1 and "research/signals/loader.py:3 " in out[0], out
+
+
+@pytest.mark.parametrize("rule,table", [("d", "earnings"), ("g", "daily_bars_adjusted")])
+@pytest.mark.parametrize("shape", sorted(_SQL_NOT_READS))
+def test_rule_d_g_ignore_prose_and_writes(lint, tmp_path, monkeypatch, shape, rule, table):
+    assert _run_sql_rule(lint, tmp_path, monkeypatch, rule, _SQL_NOT_READS[shape], table) == []
+
+
+@pytest.mark.parametrize("rule,table", [("d", "earnings"), ("g", "daily_bars_adjusted")])
+@pytest.mark.parametrize("shape", sorted(_SQL_KNOWN_LIMITS))
+def test_rule_d_g_known_limits_are_the_documented_ones(lint, tmp_path, monkeypatch, shape, rule, table):
+    assert _run_sql_rule(lint, tmp_path, monkeypatch, rule, _SQL_KNOWN_LIMITS[shape], table) == []
+
+
+@pytest.mark.parametrize("table", ["earnings_disclosures", "earnings_surprise"])
+def test_rule_d_ignores_other_tables_that_start_with_earnings(lint, tmp_path, monkeypatch, table):
+    """정정공시 원장(earnings_disclosures)은 버전 표가 아니다 — 표 이름 경계를 본다."""
+    assert _run_sql_rule(lint, tmp_path, monkeypatch, "d", _SQL_READS["one_line"], table) == []
+
+
+def test_rule_g_ignores_other_bar_tables(lint, tmp_path, monkeypatch):
+    assert _run_sql_rule(lint, tmp_path, monkeypatch, "g", _SQL_READS["one_line"], "minute_bars") == []
+
+
+def test_rule_d_g_read_an_unparsable_file_line_by_line(lint, tmp_path, monkeypatch):
+    """파싱이 안 되는 파일도 조용히 넘기지 않는다 — 줄 단위로 본다."""
+    src = _SQL_READS["one_line"] + "def (:\n"
+    assert len(_run_sql_rule(lint, tmp_path, monkeypatch, "d", src, "earnings")) == 1
+    assert len(_run_sql_rule(lint, tmp_path / "g", monkeypatch, "g", src, "daily_bars_raw")) == 1
+
+
+@pytest.mark.parametrize("rule,table,name", [
+    ("d", "earnings", "src/swing_it/storage.py"),
+    ("d", "earnings", "tests/test_earnings_asof.py"),
+    ("g", "daily_bars_raw", "src/swing_it/storage.py"),
+    ("g", "daily_bars_raw", "src/swing_it/price_adjust.py"),
+    ("g", "daily_bars_adj_v2", "research/experiments/smallcap_recheck.py"),
+    ("g", "daily_bars_raw", "scripts/compare_price_adjust.py"),
+])
+def test_rule_d_g_exempt_only_the_gateway_and_grandfathered_files(lint, tmp_path, monkeypatch, rule, table, name):
+    src = _SQL_READS["one_line"]
+    assert _run_sql_rule(lint, tmp_path, monkeypatch, rule, src, table, name=name) == []
+    # 비슷한 이름의 새 파일은 면제가 아니다
+    other = name.replace(".py", "2.py")
+    assert len(_run_sql_rule(lint, tmp_path / "x", monkeypatch, rule, src, table, name=other)) == 1
+
+
+def test_price_grandfather_does_not_exempt_earnings_reads(lint, tmp_path, monkeypatch):
+    """(g) 면제 파일도 earnings 를 직접 읽으면 (d) 에 걸린다."""
+    out = _run_sql_rule(lint, tmp_path, monkeypatch, "d", _SQL_READS["one_line"], "earnings",
+                        name="research/experiments/smallcap_recheck.py")
+    assert len(out) == 1
+
+
+# --- (f) 공용 하버스 ------------------------------------------------------------
+
+def _run_rule_f(lint, tmp_path, monkeypatch, files):
+    _tree(lint, tmp_path, monkeypatch)
+    for name, src in files.items():
+        (lint.EXPERIMENTS / name).write_text(src, encoding="utf-8")
+    return lint.check_gates_use_shared_harness()
+
+
+_HOMEBREW_BATTERY = "def run(trades):\n    return sum(trades) / len(trades)\n"
+
+
+def test_rule_f_catches_a_gate_with_its_own_battery(lint, tmp_path, monkeypatch):
+    out = _run_rule_f(lint, tmp_path, monkeypatch, {"homebrew_gate.py": _HOMEBREW_BATTERY})
+    assert len(out) == 1 and "[harness]" in out[0] and "homebrew_gate.py" in out[0], out
+
+
+def test_rule_f_accepts_a_gate_on_the_shared_harness(lint, tmp_path, monkeypatch):
+    src = ("from prop_gate import prop_gate\n\n"
+           "def run(a, b):\n    return prop_gate(\n        a, b, 0.04, label=\"x\", config={}, log_dir=\"d\")\n")
+    assert _run_rule_f(lint, tmp_path, monkeypatch, {"good_gate.py": src}) == []
+
+
+def test_rule_f_scope_is_gate_files_minus_the_exempt(lint, tmp_path, monkeypatch):
+    """면제 게이트와 _gate 접미사가 없는 파일은 대상이 아니다. 비슷한 이름은 면제가 아니다."""
+    files = {"survivorship_bias_gate.py": _HOMEBREW_BATTERY, "helper.py": _HOMEBREW_BATTERY}
+    assert _run_rule_f(lint, tmp_path, monkeypatch, files) == []
+    (lint.EXPERIMENTS / "survivorship_bias2_gate.py").write_text(_HOMEBREW_BATTERY, encoding="utf-8")
+    assert len(lint.check_gates_use_shared_harness()) == 1
+
+
+# --- (h) 코드 없는 판정 ---------------------------------------------------------
+
+def _run_rule_h(lint, tmp_path, monkeypatch, verdicts, runners=()):
+    _tree(lint, tmp_path, monkeypatch)
+    for folder, text in verdicts.items():
+        (lint.LOGS / folder).mkdir()
+        (lint.LOGS / folder / "VERDICT.md").write_text(text, encoding="utf-8")
+    for runner in runners:
+        (lint.EXPERIMENTS / runner).write_text("x = 1\n", encoding="utf-8")
+    return lint.check_verdicts_have_runner()
+
+
+def test_rule_h_catches_an_unregistered_verdict(lint, tmp_path, monkeypatch):
+    out = _run_rule_h(lint, tmp_path, monkeypatch, {"brand_new_alpha": "# 판정: 기각\n"})
+    assert len(out) == 1 and "[orphan-verdict]" in out[0] and "등록되지 않았다" in out[0], out
+
+
+def test_rule_h_catches_a_registered_verdict_whose_runner_is_gone(lint, tmp_path, monkeypatch):
+    """러너를 지우면 판정만 홀로 남는다(minervini_prop 의 실제 사정)."""
+    out = _run_rule_h(lint, tmp_path, monkeypatch, {"pullback_prop": "# 판정\n"})
+    assert len(out) == 1 and "pullback_prop_gate.py" in out[0], out
+
+
+def test_rule_h_accepts_a_registered_runner_or_a_declared_irreproducibility(lint, tmp_path, monkeypatch):
+    verdicts = {"pullback_prop": "# 판정\n", "old_alpha": "# 판정\n\n> 재현 불가 고지 — 러너를 지웠다.\n"}
+    assert _run_rule_h(lint, tmp_path, monkeypatch, verdicts, runners=["pullback_prop_gate.py"]) == []
+
+
+@pytest.mark.parametrize("rule", ["d", "f", "g", "h"])
+def test_main_is_wired_to_rules_d_f_g_h(lint, tmp_path, monkeypatch, capsys, rule):
+    """규칙 함수가 살아 있어도 main() 에서 안 부르면 CI 는 초록이다."""
+    _tree(lint, tmp_path, monkeypatch)
+    monkeypatch.setattr(lint, "SRC", tmp_path / "src")
+    (tmp_path / "src").mkdir()
+    assert lint.main() == 0
+    if rule == "d":
+        (tmp_path / "src" / "loader.py").write_text(_SQL_READS["join"].replace("TBL", "earnings"), encoding="utf-8")
+        tag = "[earnings]"
+    elif rule == "g":
+        (tmp_path / "src" / "loader.py").write_text(_SQL_READS["join"].replace("TBL", "daily_bars_raw"), encoding="utf-8")
+        tag = "[universe]"
+    elif rule == "f":
+        (lint.EXPERIMENTS / "homebrew_gate.py").write_text(_HOMEBREW_BATTERY, encoding="utf-8")
+        tag = "[harness]"
+    else:
+        (lint.LOGS / "brand_new_alpha").mkdir()
+        (lint.LOGS / "brand_new_alpha" / "VERDICT.md").write_text("# 판정\n", encoding="utf-8")
+        tag = "[orphan-verdict]"
+    assert lint.main() == 1
+    assert tag in capsys.readouterr().out
 
 
 def test_rule_i_flags_a_foreign_commit_identity(tmp_path, monkeypatch):

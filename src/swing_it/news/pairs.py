@@ -583,7 +583,12 @@ def main(argv: list[str] | None = None) -> int:
     days = parse_days(spec, trading)
     if not days:
         ap.error(f"--days {spec}: 거래일이 없다")
-    prev_first = trading[bisect.bisect_left(trading, days[0]) - 1]
+    i_first = bisect.bisect_left(trading, days[0])
+    if i_first == 0:
+        # trading[-1] 로 감기면 조회 창 [lo, hi) 가 뒤집혀 기사 0건을 조용히 쓴다(#26 L9).
+        # build_pairs 도 전 거래일이 없는 날은 유니버스를 정할 수 없어 건너뛴다.
+        ap.error(f"--days {spec}: {days[0]} 앞 거래일이 로드 구간에 없다 — 전일 거래대금 유니버스를 정할 수 없다")
+    prev_first = trading[i_first - 1]
     lo = dt.datetime.combine(prev_first, CUTOFF, tzinfo=KST)
     hi = dt.datetime.combine(days[-1], CUTOFF, tzinfo=KST)
     coverage = load_coverage(con)

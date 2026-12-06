@@ -178,20 +178,24 @@ class PanelCache:
             value: Column to pivot.
 
         Returns:
-            The ``code × date`` pivot (abs). A hit returns the *same* cached
-            object, so callers must not mutate it.
+            The ``code × date`` pivot (abs) — a fresh copy on every call, so a caller
+            that edits it cannot change what the next lookup returns (#26 L8). A
+            read-only view was rejected: pandas does not enforce ``writeable=False``
+            through every write path (``.loc`` can consolidate into a new block), and
+            the one in-tree caller (:func:`price_arrays`) copies anyway. The copy is
+            transient, so resident memory stays bounded by ``maxsize``.
         """
         key = _panel_cache_key(prices, value)
         if key in self._store:
             self.hits += 1
             self._store.move_to_end(key)
-            return self._store[key]
+            return self._store[key].copy()
         self.misses += 1
         result = panel_pivot(prices, value)
         self._store[key] = result
         if len(self._store) > self.maxsize:
             self._store.popitem(last=False)  # evict least-recently-used
-        return result
+        return result.copy()
 
     def clear(self) -> None:
         """Drop every cached pivot and reset the hit/miss counters."""
@@ -213,7 +217,7 @@ def cached_panel_pivot(prices: pd.DataFrame, value: str) -> pd.DataFrame:
         value: Column to pivot.
 
     Returns:
-        The (shared, do-not-mutate) ``code × date`` pivot.
+        The ``code × date`` pivot — the caller's own copy (see :meth:`PanelCache.panel_pivot`).
     """
     return PANEL_CACHE.panel_pivot(prices, value)
 

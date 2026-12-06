@@ -16,6 +16,8 @@ keywords = [
 authors = [{ name = "Younghwan Chae", email = "chyohw97@gmail.com" }]
 dependencies = [
     "pandas>=2.0",
+    # src 30여 개 파일이 직접 import 한다 — pandas 경유 설치에 기대지 않고 명시한다.
+    "numpy>=1.24",
     # 검증 통계·성과지표·횡단면 루프·가격제한폭의 정본. 세 레포(scalp-it·daytrade-it·
     # swing-it)가 같은 수익열에서 같은 숫자를 내게 하려고 공유한다. 태그로 고정.
     "krx-quant-core==0.7.0",
@@ -32,6 +34,8 @@ pg = ["psycopg2-binary>=2.9"]
 dev = ["pytest>=8.0", "ruff==0.16.2", "matplotlib>=3.8"]
 # ML 수익률 예측(research/experiments/ml_forecast_*). 버전이 바뀌면 결정성이 깨진다 — 핀을 사전등록과 함께 고친다.
 ml = ["lightgbm==4.7.0"]
+# 베이지안 최적화(swing_it.validation.optimization.mini_bo, research/experiments/contrarian_bo.py) — 지연 import.
+bo = ["optuna>=3"]
 
 [project.scripts]
 # 데이터 수집 CLI(kq-collect*)는 collectors/와 함께 quant-airflow로 이전됨.
