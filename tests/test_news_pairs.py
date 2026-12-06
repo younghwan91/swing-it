@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
 from krx_quant_core.market.session import KST
 
 from swing_it.news.prefilter import NO_FILTER, STAGE1
@@ -169,3 +170,32 @@ def test_parse_days_range_and_list_restricted_to_trading_days() -> None:
     trading = [PREV, DAY, NEXT]
     assert parse_days("2025-09-02..2025-09-10", trading) == [DAY, NEXT]
     assert parse_days("2025-09-03,2025-09-06", trading) == [NEXT]
+
+
+def _price_db(rows: list[tuple[str, str]]):
+    """``(code, date)`` 마다 거래대금 1,000 짜리 수정주가 일봉 한 줄인 메모리 SQLite."""
+    from swing_it.storage import DAILY_BAR_COLUMNS, connect
+
+    con = connect(":memory:")
+    cols = [*DAILY_BAR_COLUMNS, "source"]
+    con.executemany(
+        f"INSERT INTO daily_bars_adjusted({','.join(cols)}) VALUES({','.join(['?'] * len(cols))})",  # noqa: S608 — 상수
+        [(code, day, 100, 110, 90, 100, 10, 1000, "kiwoom") for code, day in rows])
+    con.commit()
+    return con
+
+
+def test_load_prices_by_day_reads_only_up_to_the_window_end() -> None:
+    """#19 — ``end`` 없이 표 전체를 읽으면 2026-09-14~ 애프터마켓이 섞인 거래대금·달력까지 들어온다. 창 끝(``hi``)이 정문의 ``end`` 다."""
+    from swing_it.news.pairs import CALENDAR_CODE, load_prices_by_day
+    from swing_it.pipeline.checks import CheckError
+
+    con = _price_db([(CALENDAR_CODE, "2026-09-10"), (CALENDAR_CODE, "2026-09-11"), (CALENDAR_CODE, "2026-10-01"),
+                     ("000001", "2026-09-11"), ("000001", "2026-10-01")])
+    trading, values = load_prices_by_day(con, dt.date(2026, 9, 1), dt.date(2026, 9, 11))
+    assert trading == [dt.date(2026, 9, 10), dt.date(2026, 9, 11)]
+    assert sorted(values) == [dt.date(2026, 9, 10), dt.date(2026, 9, 11)]
+    assert values[dt.date(2026, 9, 11)] == {CALENDAR_CODE: 1000.0, "000001": 1000.0}
+    with pytest.raises(CheckError, match="애프터마켓"):
+        load_prices_by_day(con, dt.date(2026, 9, 1), dt.date(2026, 10, 1))
+    con.close()

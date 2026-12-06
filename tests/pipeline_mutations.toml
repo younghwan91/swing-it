@@ -561,7 +561,7 @@ id = "read-prices-reads-the-aftermarket"
 why = "정문이 2026-09-14~ 를 받으면 애프터마켓이 섞인 종가가 정규장 값처럼 읽힌다"
 guards = ["tests/test_read_prices_guard.py::test_end_in_the_aftermarket_window_is_refused"]
 file = "src/swing_it/storage.py"
-find = "        check_price_end(end)\n"
+find = "        end = check_price_end(end).strftime(\"%Y-%m-%d\")\n"
 replace = ""
 
 [[mutation]]
@@ -571,6 +571,14 @@ guards = ["tests/test_read_prices_guard.py::test_a_table_without_delisted_rows_c
 file = "src/swing_it/storage.py"
 find = "        if table != PRICE_TABLE and _codes(PRICE_TABLE):"
 replace = "        if False:"
+
+[[mutation]]
+id = "read-prices-binds-the-raw-end"
+why = "검사만 하고 원문을 묶으면 SQLite 에서 \"20260913\" 이 '2026-12-31' 보다 커 오염 구간 전체가 돌아온다(#19)"
+guards = ["tests/test_read_prices_guard.py::test_a_compact_end_does_not_read_the_aftermarket_window_on_sqlite"]
+file = "src/swing_it/storage.py"
+find = "        end = check_price_end(end).strftime(\"%Y-%m-%d\")\n"
+replace = "        check_price_end(end)\n"
 
 [[mutation]]
 id = "panels-take-a-bad-close"
