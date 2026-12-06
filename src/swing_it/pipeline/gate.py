@@ -14,16 +14,27 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+import os
 import re
 import subprocess
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, Iterator, ParamSpec, TypeVar
 
 from swing_it.pipeline.stages import Stage
+
+try:
+    import fcntl
+except ImportError:                             # Windows — 원장 잠금 없이 돈다(_ledgers_locked)
+    fcntl = None  # type: ignore[assignment]
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 __all__ = [
     "APPROVAL_MAX_AGE_DAYS",
@@ -749,6 +760,47 @@ def _git_sha(root: Path) -> str:
     return r.stdout.strip() or "unknown"
 
 
+@contextmanager
+def _ledgers_locked(root: Path) -> Iterator[None]:
+    """``research/logs`` 의 원장 쓰기를 한 번에 하나로 묶는다(``flock``, 프로세스가 죽으면 커널이 푼다).
+
+    끝 줄을 읽고 덧붙이는 사이에 다른 프로세스가 끼면 같은 ``prev`` 로 두 줄이 생겨 원장이 :class:`LedgerCorrupt` 가
+    된다. 원장은 손으로 고치지 않으니 복구할 길이 없다. 원장 파일이 아니라 폴더에 거는 까닭: 첫 줄 전에는 원장이 없고,
+    잠그려고 빈 원장을 먼저 만들면 거부된 기록이 빈 원장을 남긴다. ``fcntl`` 이 없는 플랫폼(Windows)에서는 잠그지 않는다.
+
+    Args:
+        root: 레포 루트.
+    """
+    if fcntl is None:
+        yield
+        return
+    logs = root / "research" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    fd = os.open(logs, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)                            # 닫으면 잠금도 풀린다
+
+
+def _one_writer(fn: "Callable[_P, _R]") -> "Callable[_P, _R]":
+    """읽기부터 덧붙이기까지를 :func:`_ledgers_locked` 안에서 돌린다. 본문을 들여쓰지 않으려고 장식자로 건다.
+
+    Args:
+        fn: ``root`` 키워드를 받는 원장 쓰기 함수.
+
+    Returns:
+        같은 서명의 잠긴 함수.
+    """
+    @functools.wraps(fn)
+    def locked(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with _ledgers_locked(_root(kwargs.get("root"))):
+            return fn(*args, **kwargs)
+    return locked
+
+
+@_one_writer
 def record_stage(
     study: str,
     stage: "Stage | int | str",

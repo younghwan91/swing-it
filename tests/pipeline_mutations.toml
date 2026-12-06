@@ -757,6 +757,14 @@ find = "    lines = path.read_text(encoding=\"utf-8\").split(\"\\n\")\n"
 replace = "    lines = path.read_text(encoding=\"utf-8\").splitlines() + [\"\"]\n"
 
 [[mutation]]
+id = "ledger-append-without-the-lock"
+why = "두 프로세스가 같은 끝 줄을 읽고 덧붙이면 같은 prev 로 두 줄이 생겨 원장이 깨진다"
+guards = ["tests/test_pipeline_gate.py::test_concurrent_records_keep_the_chain"]
+file = "src/swing_it/pipeline/gate.py"
+find = "        fcntl.flock(fd, fcntl.LOCK_EX)\n"
+replace = ""
+
+[[mutation]]
 id = "attribution-only-checks-its-own-sum"
 why = "total = Σ 칸은 core 가 늘 그렇게 만든다. 실제 수익과 안 맞대면 검사가 동어반복이다"
 guards = ["tests/test_pipeline_checks.py::test_attribution_can_be_true_to_itself_and_wrong_about_the_book"]
