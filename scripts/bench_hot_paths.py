@@ -239,7 +239,7 @@ def earnings_frame(n_codes: int, n_quarters: int = 44) -> pd.DataFrame:
     n = n_codes * n_quarters
     q_end = np.tile(q_ends.to_numpy(), n_codes)
     lag = np.where(np.tile(q_ends.month.to_numpy() == 12, n_codes), 90, 45) + rng.integers(0, 21, size=n)
-    avail = (pd.DatetimeIndex(q_end) + pd.to_timedelta(lag, unit="D")).to_numpy()
+    avail = (pd.DatetimeIndex(q_end) + pd.to_timedelta(lag, unit="D")).to_numpy().copy()  # pandas 3 CoW: 읽기 전용 뷰
     tie = np.flatnonzero(rng.random(n) < 0.02)
     tie = tie[(tie + 1) % n_quarters != 0]          # 같은 종목의 다음 분기와 같은 날
     avail[tie] = avail[tie + 1]
