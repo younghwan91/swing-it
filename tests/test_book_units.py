@@ -525,6 +525,49 @@ def test_model_key_changes_with_every_input():
     assert base != model_key({**c, "Xs": {"size": c["Xs"]["size"] + 1}}, [6], shrink=0.1)
 
 
+class _Interrupt:
+    """피클하는 도중에 터진다 — 앞 값의 바이트는 이미 파일에 나간 뒤다."""
+
+    def __reduce__(self):
+        raise RuntimeError("쓰기 중단")
+
+
+def _inline_pool(model):
+    """``fork_pool`` 대역 — 작업자 없이 ``t → model(t)`` 를 돌려준다."""
+    from contextlib import contextmanager
+
+    class _Pool:
+        def imap_unordered(self, fn, items, chunksize=1):
+            return [(t, model(t)) for t in items]
+
+    @contextmanager
+    def fake(workers, init, initargs):
+        yield _Pool()
+
+    return fake
+
+
+def test_interrupted_model_cache_write_leaves_no_cache_file(tmp_path, monkeypatch):
+    """최종 경로에 바로 쓰면 중단된 쓰기가 잘린 캐시를 남기고, 다음 실행의 ``exists()`` 가 그것을 읽어 모두 실패한다(M6)."""
+    from swing_it.book import riskmodel
+
+    rng = np.random.default_rng(0)
+    c = {"R": rng.normal(size=(5, 8)), "cap": rng.normal(size=(5, 8)), "msk": np.ones((5, 8), bool),
+         "lab": np.array([["a"] * 8] * 5, dtype=object), "Xs": {"size": rng.normal(size=(5, 8))}}
+    path = tmp_path / "models.pkl"
+
+    monkeypatch.setattr(riskmodel, "fork_pool", _inline_pool(lambda t: b"x" * 200_000 if t == 6 else _Interrupt()))
+    with pytest.raises(RuntimeError, match="쓰기 중단"):
+        riskmodel.build_models(c, [6, 7], 1, path, lambda _: None)
+    assert list(tmp_path.iterdir()) == [], "잘린 캐시나 임시 파일이 남았다"
+
+    monkeypatch.setattr(riskmodel, "fork_pool", _inline_pool(lambda t: ("model", t)))
+    built = riskmodel.build_models(c, [6, 7], 1, path, lambda _: None)
+    assert [p.name for p in tmp_path.iterdir()] == [f"models_in{riskmodel.model_key(c, [6, 7])}.pkl"]
+    monkeypatch.setattr(riskmodel, "fork_pool", _inline_pool(lambda t: pytest.fail("캐시를 읽지 않고 다시 빌드했다")))
+    assert riskmodel.build_models(c, [6, 7], 1, path, lambda _: None) == built
+
+
 # --- 7 포트폴리오 ---
 
 class _Res:

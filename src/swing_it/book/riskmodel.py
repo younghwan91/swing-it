@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import pickle
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -200,10 +201,31 @@ def build_models(c: dict, need: Iterable[int], workers: int, path: Path | str, l
     job = {**{k: c[k] for k in ("R", "Xs", "lab", "cap", "msk")}, "vra": vra, "shrink": shrink}
     with fork_pool(workers, _set_ctx, (job,)) as pool:
         models = dict(pool.imap_unordered(_build, need, chunksize=2))
-    with keyed.open("wb") as f:
-        pickle.dump(models, f)
+    _dump_atomic(models, keyed)
     log(f"  모델 {len(models)}개 → {keyed.name}")
     return models
+
+
+def _dump_atomic(obj: Any, path: Path) -> None:
+    """``path`` 옆 임시 파일에 피클로 쓰고 ``os.replace`` 로 옮긴다. 중단돼도 최종 경로에 잘린 파일이 남지 않는다.
+
+    최종 경로에 바로 쓰면 중단된 쓰기가 잘린 파일을 남기고, :func:`build_models` 의 ``exists()`` 가 그것을 캐시로 읽어
+    이후 실행이 모두 실패한다.
+
+    Args:
+        obj: 저장할 객체.
+        path: 최종 경로.
+    """
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
+    try:
+        with tmp.open("wb") as f:
+            pickle.dump(obj, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def as_risk_model(models: dict, t: int) -> tuple[Any, np.ndarray]:

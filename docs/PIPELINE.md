@@ -97,7 +97,7 @@ pass·skip 은 앞 단계가 열려 있어야 적힌다. fail 은 언제든 적�
 - **게이트 위치.** import 때(모듈 수준·기본 인자·데코레이터) 데이터를 읽으면 위반이다. 진입점에서 게이트 전에 올 수 있는 호출은 인자 파싱과 시각·로깅 준비뿐이다. import 별칭을 풀고, 지역 함수는 이름과 상관없이 따라간다.
 - **로그 폴더.** `research/logs/<폴더>` 는 면제가 아니면 `PIPELINE.jsonl` 이 있어야 한다.
 - **원장.** 체인·행 규칙·최신 증거 해시, 그리고 `origin/main` 의 원장이 지금 원장의 앞부분인지. 되돌아가기로 생긴 stale 은 정상이라 빨강이 아니다.
-- **가드 자체.** `scripts/check_pipeline_mutations.py` 가 `tests/pipeline_mutations.toml` 의 변이를 넣어 시험이 정말 빨개지는지 본다.
+- **가드 자체.** `scripts/check_pipeline_mutations.py` 가 `tests/pipeline_mutations.toml` 의 변이를 넣어 시험이 정말 빨개지는지 본다. 변이는 레포의 임시 사본에만 쓴다 — 작업 트리(운영 체크아웃 포함)는 도중에 죽어도 그대로다.
 
 ## 새 연구를 더하는 법
 

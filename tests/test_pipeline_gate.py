@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import subprocess
 import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -662,6 +664,38 @@ def test_record_refuses_to_append_to_a_corrupt_ledger(tmp_path):
         f.write("{broken\n")
     with pytest.raises(LedgerCorrupt):
         _pass(tmp_path, Stage.DATA)
+
+
+def _record_fails(root: Path, worker: int, n: int, start) -> None:
+    start.wait()
+    for k in range(n):
+        record_stage(STUDY, Stage.UNIVERSE, "fail", reason=f"작업자 {worker} 기록 {k}", root=root)
+
+
+@pytest.mark.skipif("fork" not in multiprocessing.get_all_start_methods(), reason="fork 가 없는 플랫폼")
+def test_concurrent_records_keep_the_chain(tmp_path, monkeypatch):
+    """두 프로세스가 같은 끝 줄을 읽고 덧붙이면 같은 prev 로 두 줄이 생겨 원장이 깨진다(L6).
+
+    읽기와 덧붙이기 사이(``_git_sha``)를 늘려 잠금이 없으면 거의 반드시 겹치게 한다.
+    """
+    def slow_sha(root):
+        time.sleep(0.05)
+        return "test"
+
+    monkeypatch.setattr(gate, "_git_sha", slow_sha)
+    ctx = multiprocessing.get_context("fork")
+    workers, each = 3, 4
+    start = ctx.Barrier(workers)
+    procs = [ctx.Process(target=_record_fails, args=(tmp_path, w, each, start)) for w in range(workers)]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join(timeout=60)
+        if p.is_alive():
+            p.kill()
+    assert [p.exitcode for p in procs] == [0] * workers
+    assert verify(STUDY, root=tmp_path) == []
+    assert len(_ledger(tmp_path).read_text(encoding="utf-8").splitlines()) == workers * each
 
 
 def _forge(root: Path, **fields) -> None:
