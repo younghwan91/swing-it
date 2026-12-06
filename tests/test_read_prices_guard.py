@@ -107,6 +107,38 @@ def test_end_just_before_the_aftermarket_window_is_allowed(tmp_path):
     con.close()
 
 
+def _memory_db_across_the_aftermarket_start():
+    con = connect(":memory:")
+    _seed(con, [_adj("000020", "2026-09-11"), _adj("000020", "2026-09-14"), _adj("000020", "2026-10-01"),
+                _adj("000020", "2026-12-31")])
+    return con
+
+
+def test_a_compact_end_does_not_read_the_aftermarket_window_on_sqlite():
+    """#19 — ``"20260913"`` 은 검사를 통과한다. 원문을 그대로 묶으면 SQLite 문자열 비교로 ``'2026-12-31' <= '20260913'`` 이 참이라
+    오염 구간 전체가 돌아왔다. 검사한 날짜를 ``YYYY-MM-DD`` 로 묶는다."""
+    con = _memory_db_across_the_aftermarket_start()
+    df = read_prices(con, end="20260913")
+    assert list(df["date"]) == ["2026-09-11"], df
+    assert not (df["date"] >= "2026-09-14").any()
+    con.close()
+
+
+def test_an_iso_end_reads_as_before_on_sqlite():
+    con = _memory_db_across_the_aftermarket_start()
+    assert list(read_prices(con, end="2026-09-13")["date"]) == ["2026-09-11"]
+    assert list(read_prices(con, end="2026-09-11")["date"]) == ["2026-09-11"]
+    con.close()
+
+
+def test_a_compact_end_in_the_aftermarket_window_is_refused():
+    from swing_it.pipeline.checks import CheckError
+    con = _memory_db_across_the_aftermarket_start()
+    with pytest.raises(CheckError, match="애프터마켓"):
+        read_prices(con, end="20260914")
+    con.close()
+
+
 def test_a_garbage_end_is_refused(tmp_path):
     from swing_it.pipeline.checks import CheckError
     con = connect(tmp_path / "t.db")

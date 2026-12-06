@@ -561,7 +561,7 @@ id = "read-prices-reads-the-aftermarket"
 why = "정문이 2026-09-14~ 를 받으면 애프터마켓이 섞인 종가가 정규장 값처럼 읽힌다"
 guards = ["tests/test_read_prices_guard.py::test_end_in_the_aftermarket_window_is_refused"]
 file = "src/swing_it/storage.py"
-find = "        check_price_end(end)\n"
+find = "        end = check_price_end(end).strftime(\"%Y-%m-%d\")\n"
 replace = ""
 
 [[mutation]]
@@ -571,6 +571,14 @@ guards = ["tests/test_read_prices_guard.py::test_a_table_without_delisted_rows_c
 file = "src/swing_it/storage.py"
 find = "        if table != PRICE_TABLE and _codes(PRICE_TABLE):"
 replace = "        if False:"
+
+[[mutation]]
+id = "read-prices-binds-the-raw-end"
+why = "검사만 하고 원문을 묶으면 SQLite 에서 \"20260913\" 이 '2026-12-31' 보다 커 오염 구간 전체가 돌아온다(#19)"
+guards = ["tests/test_read_prices_guard.py::test_a_compact_end_does_not_read_the_aftermarket_window_on_sqlite"]
+file = "src/swing_it/storage.py"
+find = "        end = check_price_end(end).strftime(\"%Y-%m-%d\")\n"
+replace = "        check_price_end(end)\n"
 
 [[mutation]]
 id = "pg-session-left-writable"
@@ -609,8 +617,16 @@ id = "new-runner-reads-prices-without-end"
 why = "새 러너가 end 없이 읽으면 오염 구간까지 읽는다"
 guards = ["tests/test_check_guardrails.py::test_rule_k_requires_end_on_read_prices_in_a_declared_runner"]
 file = "scripts/check_guardrails.py"
-find = "    if any(names.name(n) == \"read_prices\" and not any(k.arg == \"end\" for k in n.keywords)"
-replace = "    if False and any(names.name(n) == \"read_prices\" and not any(k.arg == \"end\" for k in n.keywords)"
+find = "        if end is None:\n            return \"read_prices 에 end= 가 없다"
+replace = "        if False:\n            return \"read_prices 에 end= 가 없다"
+
+[[mutation]]
+id = "new-runner-reads-prices-with-end-none"
+why = "end=None·기본값 없는 --end 를 받으면 end= 를 적고도 표 전체, 오염 구간까지 읽는다(#19)"
+guards = ["tests/test_check_guardrails.py::test_rule_k_refuses_an_end_that_can_be_none"]
+file = "scripts/check_guardrails.py"
+find = "        if _end_may_be_none(end, cli_none):\n"
+replace = "        if False:\n"
 
 [[mutation]]
 id = "lint-raw-earnings-rule-dead"

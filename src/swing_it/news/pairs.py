@@ -433,21 +433,24 @@ def _aware(t: dt.datetime | None) -> dt.datetime | None:
 
 
 def load_prices_by_day(con: Any, lo: dt.date, hi: dt.date) -> tuple[list[dt.date], dict[dt.date, dict[str, float]]]:
-    """(거래일 달력, {날짜: {code: 거래대금}}) — read_prices 정문(폐지 포함 검사)으로 읽는다.
+    """(거래일 달력, {날짜: {code: 거래대금}}) — read_prices 정문(폐지 포함 검사)으로 ``hi`` 까지 읽는다.
 
     Args:
         con: DB 연결.
         lo: 거래대금 창 시작일(포함).
-        hi: 거래대금 창 끝일(포함).
+        hi: 거래대금 창 끝일(포함). 정문의 ``end`` 다.
 
     Returns:
-        (:data:`CALENDAR_CODE` 일봉이 있는 날 전부, 창 안 날짜별 ``{code: trade_value}``).
+        (:data:`CALENDAR_CODE` 일봉이 있는 ``hi`` 까지의 날 전부, 창 안 날짜별 ``{code: trade_value}``).
+
+    Raises:
+        CheckError: ``hi`` 가 2026-09-14 이상일 때 — 그 뒤 거래대금에는 애프터마켓이 섞였다(#19).
     """
     import pandas as pd  # noqa: PLC0415
 
     from swing_it.storage import read_prices  # noqa: PLC0415
 
-    pr = read_prices(con, cols=("code", "date", "trade_value"))
+    pr = read_prices(con, cols=("code", "date", "trade_value"), end=hi.isoformat())
     pr["date"] = pd.to_datetime(pr["date"]).dt.date
     trading = sorted(set(pr.loc[pr["code"] == CALENDAR_CODE, "date"]))
     win = pr[(pr["date"] >= lo) & (pr["date"] <= hi) & pr["trade_value"].notna()]
@@ -571,8 +574,11 @@ def main(argv: list[str] | None = None) -> int:
     load_env_db()
     con = connect(args.db or db_default())
     spec = args.days
-    lo_day = dt.date.fromisoformat(spec.split("..")[0].split(",")[0])
-    hi_day = dt.date.fromisoformat(spec.split("..")[-1].split(",")[-1])
+    # 쉼표 목록이 정렬돼 있지 않아도 창이 모든 날을 덮게 끝값이 아니라 최소·최대를 쓴다. hi_day 는 가격 정문의 end 다
+    spec_days = [dt.date.fromisoformat(x) for x in spec.replace("..", ",").split(",") if x]
+    if not spec_days:
+        ap.error(f"--days {spec}: 날짜가 없다")
+    lo_day, hi_day = min(spec_days), max(spec_days)
     trading, values = load_prices_by_day(con, lo_day - dt.timedelta(days=30), hi_day)
     days = parse_days(spec, trading)
     if not days:
