@@ -573,6 +573,30 @@ find = "        if table != PRICE_TABLE and _codes(PRICE_TABLE):"
 replace = "        if False:"
 
 [[mutation]]
+id = "pg-session-left-writable"
+why = "set_session 이 빠지면 읽기만 하는 러너가 공유 운영 DB 에 쓰기 가능한 세션을 들고 돈다 — 실수 한 줄이 운영 표를 바꾼다"
+guards = ["tests/test_storage.py::test_connect_postgres_is_readonly_by_default_with_timeout"]
+file = "src/swing_it/storage.py"
+find = "        con.set_session(readonly=readonly)\n"
+replace = ""
+
+[[mutation]]
+id = "pg-connect-default-writable"
+why = "기본값이 쓰기 가능이면 readonly 를 안 적은 모든 호출이 운영 DB 쓰기 세션이 된다"
+guards = ["tests/test_storage.py::test_connect_postgres_is_readonly_by_default_with_timeout"]
+file = "src/swing_it/storage.py"
+find = "def connect(db_path: str | Path | None = None, *, readonly: bool = True) -> Any:"
+replace = "def connect(db_path: str | Path | None = None, *, readonly: bool = False) -> Any:"
+
+[[mutation]]
+id = "pg-connect-without-timeout"
+why = "connect_timeout 이 없으면 DB 가 응답하지 않을 때 무인 실행(운영 DAG·모의매매 크론)이 무한정 멈춘다"
+guards = ["tests/test_storage.py::test_connect_postgres_is_readonly_by_default_with_timeout"]
+file = "src/swing_it/storage.py"
+find = "        con = psycopg2.connect(db_path, connect_timeout=PG_CONNECT_TIMEOUT_S)\n"
+replace = "        con = psycopg2.connect(db_path)\n"
+
+[[mutation]]
 id = "panels-take-a-bad-close"
 why = "0·NaN 종가가 지나가면 수익이 inf·NaN 이 되어 아래 단계에서 조용히 빠진다"
 guards = ["tests/test_pipeline_checks.py::test_violation_is_refused"]
@@ -763,3 +787,11 @@ guards = ["tests/test_pipeline_checks.py::test_attribution_can_be_true_to_itself
 file = "src/swing_it/pipeline/checks.py"
 find = "    if worst > actual_atol:"
 replace = "    if False:"
+
+[[mutation]]
+id = "price-adjust-rebuild-on-readonly-session"
+why = "운영 DAG 의 --rebuild-db 가 읽기 전용 세션으로 열리면 daily_bars_adjusted 재계산이 매일 실패한다"
+guards = ["tests/test_storage.py::test_price_adjust_rebuild_db_opens_a_writable_session"]
+file = "src/swing_it/price_adjust.py"
+find = "    con = connect(args.db or db_default(), readonly=not args.rebuild_db)\n"
+replace = "    con = connect(args.db or db_default())\n"
