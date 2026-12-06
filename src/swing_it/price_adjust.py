@@ -729,8 +729,10 @@ def rebuild_adjusted_table(con: Any, *, adjust_volume: bool = False) -> int:
     # 없으면 ADV 문턱을 다루는 코드가 그걸 알 방법이 없다.
     df = read_inputs_by_year(con)
     adjusted = adjust_prices(df, adjust_volume=adjust_volume, shares=read_shares(con))
-    records = list(adjusted[ADJUSTED_BAR_COLUMNS].itertuples(index=False, name=None))
-    return upsert_daily_bars_adjusted(con, records)
+    del df  # 입력 프레임은 더 안 쓴다 — 쓰기 동안 같이 살아 있을 이유가 없다.
+    # 570만 행을 튜플 리스트(1.5~2GB)로 만들지 않고 itertuples 를 그대로 흘려 보낸다 — 같은 튜플, 같은 순서.
+    sub = adjusted[ADJUSTED_BAR_COLUMNS]
+    return upsert_daily_bars_adjusted(con, sub.itertuples(index=False, name=None), n=len(sub))
 
 
 def main() -> int:
