@@ -345,7 +345,7 @@ def run() -> None:
     report = _fmt_report(results, universe_med)
     os.makedirs(OUT_DIR, exist_ok=True)
     out_path = os.path.join(OUT_DIR, "COUNTS.md")
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         f.write(report)
     print(report)
     print(f"\n[wrote] {out_path}")

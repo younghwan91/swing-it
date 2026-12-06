@@ -606,7 +606,7 @@ are cost-adjusted (secondary). `trail_pct=1.00` is the no-trail sanity row.
   best cell as a hypothesis, not a promise.
 """
     out_path = "research/logs/PEAD_REFINEMENT_RESULTS.md"
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         f.write(doc)
     print(f"\n[wrote] {out_path}")
 

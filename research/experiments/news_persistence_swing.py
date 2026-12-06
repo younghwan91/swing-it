@@ -71,7 +71,7 @@ JUDGED: dict[str, dict] = {}  # main() 이 원장에서 채운다
 def load_events(cfg: dict, judged: dict[str, dict] | None = None) -> pd.DataFrame:
     judged = JUDGED if judged is None else judged
     meta = {}
-    with PAIRS.open() as fh:
+    with PAIRS.open(encoding="utf-8") as fh:
         for line in fh:
             p = json.loads(line)
             meta[p["key"]] = (p["code"], p["day"])
@@ -248,7 +248,7 @@ def main() -> int:
     JUDGED.update(load_judgments(con))
     px = Px(con)
     L = [f"# 실행 결과 — {date.today().isoformat()} (러너 자동 생성, 판정 아님)", "",
-         f"- 판정된 쌍 {n_judged():,} / 쌍 파일 {sum(1 for _ in PAIRS.open()):,}", ""]
+         f"- 판정된 쌍 {n_judged():,} / 쌍 파일 {sum(1 for _ in PAIRS.open(encoding='utf-8')):,}", ""]
     record_trial(LABEL, PREREG, logs_dir=str(OUT_DIR))
     r = run_cfg(px, PREREG)
     L += ["## 사전등록 config", "", f"- 사건(종목·일) {r['n_events']:,} · 등급별 {r['by_class']}", "",

@@ -826,7 +826,7 @@ def _old_append(path: Path, row: dict) -> None:
         row: 덧붙일 행.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as f:
+    with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
@@ -901,7 +901,7 @@ def test_l15_append_jsonl_bytes_match_per_row_open(tmp_path: Path) -> None:
     old_p, new_p = tmp_path / "old" / "sub" / "cache.jsonl", tmp_path / "new" / "sub" / "cache.jsonl"
     for p in (old_p, new_p):  # 이미 있는 내용 뒤에 붙는다
         p.parent.mkdir(parents=True)
-        p.write_text('{"key": "pre"}\n')
+        p.write_text('{"key": "pre"}\n', encoding="utf-8")
     for r in _JSONL_ROWS:
         _old_append(old_p, r)
     append_jsonl(new_p, _JSONL_ROWS)

@@ -261,7 +261,7 @@ def run() -> None:
     report = _fmt_verdict(rep, ctrl, regime, sens, n_entries_raw, weekly_median, weekly_max)
     os.makedirs(OUT_DIR, exist_ok=True)
     out_path = os.path.join(OUT_DIR, "VERDICT.md")
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         f.write(report)
     print(f"\n[wrote] {out_path}")
 
