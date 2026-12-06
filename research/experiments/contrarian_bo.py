@@ -112,7 +112,7 @@ def main() -> int:
     # best params 저장(다운스트림 민감도/walk-forward용)
     os.makedirs(os.path.dirname(BEST_PARAMS_PATH), exist_ok=True)
     json.dump({"best": best, "manual": manual, "objective": study.best_value,
-               "n_train": bt.user_attrs.get("n_train")}, open(BEST_PARAMS_PATH, "w"), indent=2)
+               "n_train": bt.user_attrs.get("n_train")}, open(BEST_PARAMS_PATH, "w", encoding="utf-8"), indent=2)
     print(f"\n[saved] {BEST_PARAMS_PATH}")
     return 0
 

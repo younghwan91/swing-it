@@ -76,18 +76,34 @@ def yoy_panels(
         ``(yoy, age)`` float arrays of shape ``(len(codes), len(dates))``; missing
         cells are ``NaN``, and ``age`` is all ``NaN`` without an ``age_days`` column.
     """
-    yoy = (
-        earnings_panel.pivot_table(index="code", columns="date", values="yoy", aggfunc="first")
-        .reindex(index=codes, columns=dates).to_numpy(float)
-    )
-    if "age_days" in earnings_panel.columns:
-        age = (
-            earnings_panel.pivot_table(index="code", columns="date", values="age_days", aggfunc="first")
+    if "age_days" not in earnings_panel.columns:
+        yoy = (
+            earnings_panel.pivot_table(index="code", columns="date", values="yoy", aggfunc="first")
             .reindex(index=codes, columns=dates).to_numpy(float)
         )
-    else:
-        age = np.full_like(yoy, np.nan)
-    return yoy, age
+        return yoy, np.full_like(yoy, np.nan)
+    # 두 값을 한 번에 피벗한다 — 같은 (code, date) 그룹을 두 번 만들던 자리다(#27 L15). ``first`` 는 열마다 따로
+    # 결측을 건너뛰므로 칸 값은 한 값씩 피벗한 것과 같다. 한쪽 값이 전부 NaN 인 행·열을 지우는 범위만 다른데,
+    # 아래 reindex 가 빠진 칸을 NaN 으로 되살리므로 결과 배열은 같다(tests/test_perf_equivalence.py).
+    both = earnings_panel.pivot_table(index="code", columns="date", values=["yoy", "age_days"], aggfunc="first")
+    return _pivot_part(both, "yoy", codes, dates), _pivot_part(both, "age_days", codes, dates)
+
+
+def _pivot_part(table: pd.DataFrame, value: str, codes: Sequence[str], dates: Sequence[str]) -> np.ndarray:
+    """여러 값 ``pivot_table`` 에서 한 값의 ``codes × dates`` float 배열.
+
+    Args:
+        table: ``values=[...]`` 로 만든 피벗(열 = (값, 날짜)).
+        value: 꺼낼 값 이름.
+        codes: 행 축.
+        dates: 열 축.
+
+    Returns:
+        ``(len(codes), len(dates))`` float64 배열. 그 값이 전부 NaN 이라 피벗에서 빠졌으면 전부 NaN.
+    """
+    if value not in table.columns.get_level_values(0):
+        return np.full((len(codes), len(dates)), np.nan)
+    return table[value].reindex(index=codes, columns=dates).to_numpy(float)
 
 
 def resolve_signal(

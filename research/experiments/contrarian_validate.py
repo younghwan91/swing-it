@@ -45,7 +45,7 @@ def _fs(prices, flow, cache, params, *, lo=None, hi=None, cost=0.0046, **structu
 
 
 def run_sensitivity(prices, flow, cache):
-    best = json.load(open(BEST_PARAMS_PATH))["best"]
+    best = json.load(open(BEST_PARAMS_PATH, encoding="utf-8"))["best"]
     print("=== 민감도 (best 파라미터 1개씩 스윕, target=0 고정) ===")
     print(f"  center(best): {({k: round(v, 3) if isinstance(v, float) else v for k, v in best.items()})}")
     grids = {
