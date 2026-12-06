@@ -23,13 +23,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import random
 import sys
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
 
@@ -40,6 +40,10 @@ from swing_it.news.prompt import (
     build_prompt,
     parse_features,
 )
+from swing_it.settings import LABELSET_HTTP, load_settings
+
+if TYPE_CHECKING:
+    from swing_it.schemas import LabelFields, MessagesRequest
 
 API = "https://api.anthropic.com/v1/messages"
 D = Path("data/eval/persistence_swing")
@@ -65,7 +69,7 @@ def _key() -> str:
     Raises:
         SystemExit: 환경변수가 없거나 비었을 때.
     """
-    k = os.environ.get("ANTHROPIC_API_KEY")
+    k = load_settings().anthropic_api_key
     if not k:
         sys.exit("ANTHROPIC_API_KEY 필요")
     return k
@@ -86,18 +90,18 @@ def _post(body: dict) -> dict:
         SystemExit: ``ANTHROPIC_API_KEY`` 가 없을 때(:func:`_key`).
     """
     h = {"x-api-key": _key(), "anthropic-version": "2023-06-01", "content-type": "application/json"}
-    for attempt in range(4):
+    for attempt in range(LABELSET_HTTP.max_attempts):
         try:
-            r = httpx.post(API, headers=h, json=body, timeout=180)
-            if r.status_code in (429, 500, 502, 503, 529):
+            r = httpx.post(API, headers=h, json=body, timeout=LABELSET_HTTP.timeout_s)
+            if r.status_code in LABELSET_HTTP.retry_statuses:
                 raise httpx.HTTPStatusError("retry", request=r.request, response=r)
             return r.json()
         except (httpx.HTTPError, ValueError):
-            if attempt == 3:
+            if attempt == LABELSET_HTTP.max_attempts - 1:
                 raise
             import time
 
-            time.sleep(5 * (attempt + 1))
+            time.sleep(LABELSET_HTTP.backoff_base_s * (attempt + 1))
     return {}
 
 
@@ -240,7 +244,7 @@ _POS = _re.compile(r"수주|계약|증설|양산|출시|허가|승인|개선|최
 _NEG = _re.compile(r"적자|감소|하락|취소|해지|소송|제재|리콜|부진|악화|중단|철회")
 
 
-def rules_label(p: dict) -> dict:
+def rules_label(p: dict) -> LabelFields:
     """LLM 없는 키워드 규칙 기준선 라벨.
 
     Args:
@@ -278,7 +282,7 @@ PROMPTS = (
 )  # vN.txt = 운영 _SYSTEM 뒤에 붙는 보충(정의·예시). v2 = 보충 없음(운영 그대로)
 
 
-def haiku_request(p: dict, variant: str) -> dict:
+def haiku_request(p: dict, variant: str) -> MessagesRequest:
     """Haiku 5.5 프롬프트 변형의 요청 본문.
 
     Args:
