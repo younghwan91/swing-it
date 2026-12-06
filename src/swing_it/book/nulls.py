@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -17,13 +19,27 @@ from swing_it.book.pool import fork_pool
 from swing_it.book.spec import DEFAULT_SPEC, BookSpec, Cell, Flags
 from swing_it.validation.keys import keyed_rng
 
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
+
 N_PERM = 300
 N_BOOT, BOOT_MEAN_BLOCK = 10_000, 3
 
 
 @dataclass(frozen=True)
 class _PermJob:
-    """널 작업자가 공유하는 입력."""
+    """널 작업자가 공유하는 입력.
+
+    Attributes:
+        ctx: 패널 묶음.
+        cell: 최적화 설정 칸.
+        ic_by_year: 연도 → IC.
+        sigma_r: 격자일 → R 사전 능동위험.
+        window: 평가 구간.
+        spec: 북 규칙.
+        flags: 규칙 스위치.
+        ann: 스텝 연환산 배수.
+    """
 
     ctx: Ctx
     cell: Cell
@@ -39,13 +55,33 @@ _JOB: "_PermJob | None" = None
 
 
 def _set_job(job: "_PermJob | None") -> None:
-    """작업자 초기화. 부모에서는 부르지 않는다."""
+    """작업자 초기화. 부모에서는 부르지 않는다.
+
+    Args:
+        job: 작업자 전역에 놓을 공유 입력.
+    """
     global _JOB
     _JOB = job
 
 
-def stationary_boot_dir(aO, aR, n=N_BOOT, mean_block=BOOT_MEAN_BLOCK, seed_key="boot-dIR", ann: float = ANN_20):
-    """ΔIR 의 정상(stationary) 블록 부트스트랩 분포(보고만)."""
+def stationary_boot_dir(aO: ArrayLike, aR: ArrayLike, n: int = N_BOOT, mean_block: float = BOOT_MEAN_BLOCK,
+                        seed_key: str = "boot-dIR", ann: float = ANN_20) -> np.ndarray:
+    """ΔIR 의 정상(stationary) 블록 부트스트랩 분포(보고만).
+
+    Args:
+        aO: O 북 스텝 초과수익열.
+        aR: R 북 스텝 초과수익열(같은 스텝).
+        n: 부트스트랩 반복 수.
+        mean_block: 평균 블록 길이(스텝).
+        seed_key: ``keyed_rng`` 시드 이름.
+        ann: 스텝 연환산 배수.
+
+    Returns:
+        길이 ``n`` 의 IR(O) − IR(R) 표본.
+
+    Raises:
+        ValueError: 두 열의 길이가 다르거나, 비었거나, NaN·inf 가 있을 때.
+    """
     aO, aR = np.asarray(aO, dtype=np.float64), np.asarray(aR, dtype=np.float64)
     if aO.size != aR.size:
         raise ValueError(f"두 수익열의 길이가 다르다: {aO.size}·{aR.size} — 같은 스텝끼리 비교해야 한다")
@@ -70,19 +106,44 @@ def stationary_boot_dir(aO, aR, n=N_BOOT, mean_block=BOOT_MEAN_BLOCK, seed_key="
 
 
 class _RowPermuted:
-    """``sig[pi]`` 의 읽기 전용 보기 — ``view[rows, t]`` 만 받는다. 스텝마다 그 칸만 읽으니 작업마다 패널을 통째로 복사하지 않는다."""
+    """``sig[pi]`` 의 읽기 전용 보기 — ``view[rows, t]`` 만 받는다. 스텝마다 그 칸만 읽으니 작업마다 패널을 통째로 복사하지 않는다.
+
+    Args:
+        sig: 진짜 신호 패널 ``code × date``.
+        pi: 행 순열.
+
+    Attributes:
+        sig: 진짜 신호 패널.
+        pi: 행 순열.
+    """
 
     __slots__ = ("sig", "pi")
 
-    def __init__(self, sig: np.ndarray, pi: np.ndarray):
+    def __init__(self, sig: np.ndarray, pi: np.ndarray) -> None:
         self.sig, self.pi = sig, pi
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: tuple[Any, int]) -> np.ndarray:
+        """``sig[pi[rows], t]``.
+
+        Args:
+            key: ``(rows, t)`` — 행 번호(배열·슬라이스)와 열 번호.
+
+        Returns:
+            순열한 행의 t 열 값.
+        """
         rows, t = key
         return self.sig[self.pi[rows], t]
 
 
-def _perm_task(a):
+def _perm_task(a: tuple[int, str]) -> tuple[int, str, float, float, list[str]]:
+    """널 작업 하나 — 순열 r 로 한 북을 돌려 평가 구간 2배 IR 과 불변식 위반을 낸다(작업자 전역 ``_JOB`` 을 읽는다).
+
+    Args:
+        a: ``(순열 번호 r, 북 종류 "R"·"O")``.
+
+    Returns:
+        ``(r, kind, 2배 IR, 순열 NaN 비율(O 만, R 은 NaN), 위반 문장 목록)``.
+    """
     r, kind = a
     job = _JOB
     ctx, cell, spec, flags = job.ctx, job.cell, job.spec, job.flags
@@ -93,11 +154,33 @@ def _perm_task(a):
     return r, kind, ir(oos(step_returns(recs, 2.0), job.window)["a"], job.ann), nan_share, viol
 
 
-def permutation_nulls(ctx, cell, ic_by_year, sigma_r, workers: int, n: int = N_PERM, *, window: tuple[str, str],
-                      spec: BookSpec = DEFAULT_SPEC, kinds: tuple[str, ...] = ("R", "O"), flags: Flags = Flags(), ann: float = ANN_20):
+def permutation_nulls(ctx: Ctx, cell: Cell | None, ic_by_year: Mapping[int, float] | None,
+                      sigma_r: Mapping[int, float] | None, workers: int, n: int = N_PERM, *, window: tuple[str, str],
+                      spec: BookSpec = DEFAULT_SPEC, kinds: tuple[str, ...] = ("R", "O"), flags: Flags = Flags(),
+                      ann: float = ANN_20) -> dict[str, Any]:
     """같은 메뉴의 무작위 신호 널. 같은 π 를 두 북에 쓴다(시드 ``keyed_rng("perm", r)``). 평가 구간 2배 IR 분포를 돌려준다.
 
     ``ann`` 은 스텝 연환산이다 — 간격이 20일이 아니면 러너의 값을 넘긴다. 평가 구간에 격자일이 없으면 ``ValueError``.
+
+    Args:
+        ctx: 패널 묶음. 포크 전에 격자일 변동성 캐시를 채운다.
+        cell: 최적화 설정 칸(O 에 필요, R 만 돌리면 ``None`` 가능).
+        ic_by_year: 연도 → IC(O 에 필요).
+        sigma_r: 격자일 → R 사전 능동위험(O 에 필요).
+        workers: 포크 작업자 수.
+        n: 순열 수.
+        window: 평가 구간 ``(시작, 끝)``.
+        spec: 북 규칙.
+        kinds: 돌릴 북 종류.
+        flags: 규칙 스위치.
+        ann: 스텝 연환산 배수.
+
+    Returns:
+        ``"R"``·``"O"``: 순열별 2배 IR 배열(안 돌린 종류는 NaN), ``"O_perm_nan_share"``: 순열별 NaN 비율,
+        ``"violations"``: ``perm<r>`` 를 붙인 불변식 위반 문장 목록.
+
+    Raises:
+        ValueError: 평가 구간에 격자일이 없을 때.
     """
     in_window = [window[0] <= str(ctx.dates[t].date()) <= window[1] for t in ctx.grid]
     if not any(in_window):

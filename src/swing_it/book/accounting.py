@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 
@@ -20,14 +22,34 @@ LIMIT_UP_RET = 0.29  # 체결일 종가 수익 ≥ 29% 면 상한가 체결로 �
 
 
 def _equal_weight(n: int, idx: np.ndarray) -> np.ndarray:
-    """벤치 — ``idx`` 동일가중, 합 1. ``idx`` 가 비면 부르지 않는다."""
+    """벤치 — ``idx`` 동일가중, 합 1. ``idx`` 가 비면 부르지 않는다.
+
+    Args:
+        n: 종목 수.
+        idx: 벤치 종목 행 번호(비지 않음).
+
+    Returns:
+        길이 ``n`` 비중, ``idx`` 칸만 1/|idx|.
+    """
     b = np.zeros(n)
     b[idx] = 1.0 / idx.size
     return b
 
 
 def _r_exante(ctx: Ctx, rec: StepRec, t: int, want: np.ndarray, in_u: np.ndarray, el: np.ndarray, spec: BookSpec) -> None:
-    """R 의 사전 위험(결정 목표 비중, 결정일 모델, U_t 안, 합 1 로 맞춤). 모델이 없으면 칸을 NaN 으로 둔다."""
+    """R 의 사전 위험(결정 목표 비중, 결정일 모델, U_t 안, 합 1 로 맞춤). 모델이 없으면 칸을 NaN 으로 둔다.
+
+    ``rec`` 의 ``exante_20``·``factor_share``·``alarm_top3`` 를 제자리에서 채운다.
+
+    Args:
+        ctx: 패널 묶음.
+        rec: 이 스텝 기록.
+        t: 결정일 열.
+        want: R 목표 비중.
+        in_u: U_t 불리언.
+        el: eligible(t) 행 번호(벤치).
+        spec: 북 규칙(스텝 = 위험 지평).
+    """
     w_r = want * in_u
     if not (w_r.sum() > 0 and el.size and ctx.models[t][1] is not None):
         return
@@ -44,7 +66,23 @@ def _r_exante(ctx: Ctx, rec: StepRec, t: int, want: np.ndarray, in_u: np.ndarray
 
 def _rebalance(want: np.ndarray, w_f: np.ndarray, frozen: np.ndarray, tradeable: np.ndarray, forced: np.ndarray, *, trade: bool,
                cap: "float | None") -> tuple[np.ndarray, float, float]:
-    """체결 뒤 비중·현금·재비례 몫. ``trade`` 가 거짓이면(최적화 실패) 거래 안 함 — 강제 매도만, 대금은 현금."""
+    """체결 뒤 비중·현금·재비례 몫. ``trade`` 가 거짓이면(최적화 실패) 거래 안 함 — 강제 매도만, 대금은 현금.
+
+    Args:
+        want: 목표 비중.
+        w_f: 체결일 표류 비중.
+        frozen: 거래 불가로 얼린 보유 불리언.
+        tradeable: 체결일 거래 가능 불리언.
+        forced: 강제 매도 대상 불리언.
+        trade: 목표대로 거래할지(거짓 = 최적화 실패, 강제 매도만).
+        cap: 종목 상한(O). ``None`` 이면 상한 없음(R).
+
+    Returns:
+        ``(체결 뒤 비중, 현금 비중, 재비례 몫 |room − Σwant|)``.
+
+    Raises:
+        ValueError: 재비례 입력에 NaN 이 있을 때(:func:`~swing_it.book.optimized.capped_rescale`).
+    """
     renorm = 0.0
     if trade:
         free = tradeable & ~frozen
@@ -62,7 +100,28 @@ def _rebalance(want: np.ndarray, w_f: np.ndarray, frozen: np.ndarray, tradeable:
 
 def _o_invariant_inputs(ctx: Ctx, rec: StepRec, cell: Cell, spec: BookSpec, t: int, el: np.ndarray, new: np.ndarray, w_f: np.ndarray, w_t: np.ndarray,
                         frozen: np.ndarray, forced: np.ndarray, tradeable: np.ndarray, held: np.ndarray, in_u: np.ndarray, renorm: float, built: bool) -> None:
-    """O 불변식 재료 — 업종 편차와 허용폭, 구축 뒤 회전율 한도."""
+    """O 불변식 재료 — 업종 편차와 허용폭, 구축 뒤 회전율 한도.
+
+    ``rec`` 의 ``sector_dev``·``sector_tol``·(구축 뒤) ``turn_bound`` 를 제자리에서 채운다.
+
+    Args:
+        ctx: 패널 묶음.
+        rec: 이 스텝 기록(``dust_mass`` 를 읽는다).
+        cell: 최적화 설정 칸(업종 밴드).
+        spec: 북 규칙(회전율 상한).
+        t: 결정일 열.
+        el: eligible(t) 행 번호(벤치).
+        new: 체결 뒤 비중.
+        w_f: 체결일 표류 비중(폐지 현금화 뒤).
+        w_t: 결정일 표류 비중.
+        frozen: 얼린 보유 불리언.
+        forced: 강제 매도 대상 불리언.
+        tradeable: 체결일 거래 가능 불리언.
+        held: 결정일 보유 불리언.
+        in_u: U_t 불리언.
+        renorm: 재비례 몫.
+        built: 북이 이미 구축됐는지.
+    """
     nN = new.size
     bvec = _equal_weight(nN, el)
     labs = ctx.lab[:, t]
@@ -76,8 +135,10 @@ def _o_invariant_inputs(ctx: Ctx, rec: StepRec, cell: Cell, spec: BookSpec, t: i
                           + 2.0 * rec.dust_mass + INV_EPS)
 
 
-def simulate(ctx: Ctx, kind: str, cell: Cell = PRIMARY, flags: Flags = Flags(), rank_sig=None, ic_by_year=None,
-             sigma_r=None, solver_opts=None, universe=None, max_weight: float | None = None,
+def simulate(ctx: Ctx, kind: str, cell: Cell = PRIMARY, flags: Flags = Flags(), rank_sig: Any = None,
+             ic_by_year: Mapping[int, float] | None = None, sigma_r: Mapping[int, float] | None = None,
+             solver_opts: dict[str, Any] | None = None,
+             universe: Callable[[int], np.ndarray | Sequence[int]] | None = None, max_weight: float | None = None,
              spec: BookSpec = DEFAULT_SPEC) -> list[StepRec]:
     """한 북의 회계. ``kind`` ∈ {"R", "O"}. ``rank_sig`` 는 순위에 쓰는 신호(널은 순열). 규칙은 ``spec``·``cell``·``flags`` 로 받는다.
 
@@ -86,6 +147,27 @@ def simulate(ctx: Ctx, kind: str, cell: Cell = PRIMARY, flags: Flags = Flags(), 
 
     단위: 체결 직후 NAV 를 1 로 두고(총액 경로), 스텝 순수익은 r_k(m) = (1 − m·cost1_k)·(1 + gross_k) − 1 로 낸다.
     비용은 NAV 에 비례해 빠지므로 비중 경로는 비용 배수와 무관하다 — 1·2배가 같은 거래열을 쓴다(최적화기는 1배로 푼다).
+
+    Args:
+        ctx: 패널 묶음.
+        kind: "R"(순위 북) 또는 "O"(최적화 북).
+        cell: 최적화 설정 칸(O 의 α 지평·밴드, 비용의 AUM).
+        flags: 실제 규칙 스위치. O 는 기본값만 받는다.
+        rank_sig: 순위 신호(``rank_sig[rows, t]`` 로만 읽는다). ``None`` 이면 ``ctx.sig``.
+        ic_by_year: 연도 → IC(O 에 필수).
+        sigma_r: 격자일 → R 사전 능동위험(O 의 λ 맞춤 목표, 필수).
+        solver_opts: core ``optimize`` 솔버 옵션.
+        universe: 격자일 t → 적격·벤치 종목 행 번호. ``None`` 이면 :func:`rank_band_eligible`.
+        max_weight: 주면 ``spec.max_weight`` 를 이 값으로 바꾼다.
+        spec: 북 규칙.
+
+    Returns:
+        스텝마다 :class:`StepRec` (다음 체결일이 패널 밖이면 그 전에서 멈춘다).
+
+    Raises:
+        AssertionError: ``kind`` 가 R·O 가 아니거나, O 인데 ``flags`` 가 기본이 아니거나 ``ic_by_year``·``sigma_r`` 가 없을 때.
+        ValueError: ``flags.drift`` 가 꺼졌을 때(그 규칙은 ``parity_book`` 이다).
+        CoreLayerMissing: O 또는 비용을 켠 거래에 필요한 core 레이어가 없을 때.
     """
     assert kind in ("R", "O")
     if kind == "O":
@@ -218,6 +300,17 @@ def check_invariants(recs: list[StepRec], kind: str, cell: Cell = PRIMARY, max_w
       구축 뒤 회전율 ≤ 상한 + 표류·폐지 + 강제 매도 + 재비례 + 2·먼지. 해는 no_buy 종목을 사지 않고 참여율 상한을 지킨다.
     - 비용: cost1 ≥ 0, 회전이 있으면 cost1/회전 ∈ [1.5bp, 300bp](1배).
     - R: 예열 뒤(k ≥ n−1) 활성 트랜치 n.
+
+    Args:
+        recs: :func:`simulate` 의 스텝 기록.
+        kind: "R" 또는 "O".
+        cell: 최적화 설정 칸(위반 문장 태그).
+        max_weight: 주면 ``spec.max_weight`` 대신 이 상한을 본다.
+        spec: 북 규칙(상한·참여율·트랜치 수).
+        costs: 비용 불변식을 볼지. 거짓은 비용 끈 회계(``Flags(costs=False)``)를 시험할 때만 쓴다.
+
+    Returns:
+        위반 문장 목록(비면 통과).
     """
     if max_weight is not None:
         spec = replace(spec, max_weight=max_weight)
@@ -258,7 +351,15 @@ def check_invariants(recs: list[StepRec], kind: str, cell: Cell = PRIMARY, max_w
     return out
 
 
-def r_sigma_series(ctx: Ctx, spec: BookSpec = DEFAULT_SPEC) -> dict:
-    """같은 날 R 목표 비중의 사전 능동위험(스텝 단위) — O 의 λ 맞춤 목표. 진짜 신호 R 의 값이고, 널 O 도 이 값에 맞춘다."""
+def r_sigma_series(ctx: Ctx, spec: BookSpec = DEFAULT_SPEC) -> dict[int, float]:
+    """같은 날 R 목표 비중의 사전 능동위험(스텝 단위) — O 의 λ 맞춤 목표. 진짜 신호 R 의 값이고, 널 O 도 이 값에 맞춘다.
+
+    Args:
+        ctx: 패널 묶음(위험모델 포함).
+        spec: 북 규칙.
+
+    Returns:
+        격자일 t → R 의 ``exante_20``(모델 없는 날은 NaN).
+    """
     recs = simulate(ctx, "R", spec=spec)
     return {r.t: r.exante_20 for r in recs}

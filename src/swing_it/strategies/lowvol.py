@@ -43,8 +43,16 @@ COST_ONE_WAY = 0.0034      # 34bp one-way (68bp round-trip, note #31)
 BORROW_ANNUAL = 0.03       # short-leg stock-borrow, 3%/yr
 
 
-def _eligible_meta_exclusions(meta: pd.DataFrame) -> set[str]:
-    """SPAC / REIT codes to drop (note #31 universe rule)."""
+def _eligible_meta_exclusions(meta: pd.DataFrame | None) -> set[str]:
+    """SPAC / REIT codes to drop (note #31 universe rule).
+
+    Args:
+        meta: ``code``/``name`` frame (may be ``None`` or lack ``name``).
+
+    Returns:
+        Codes whose name matches 스팩·기업인수목적·리츠; empty set when ``meta`` is
+        ``None``, empty, or has no ``name`` column.
+    """
     if meta is None or meta.empty or "name" not in meta.columns:
         return set()
     mask = meta["name"].astype(str).str.contains("스팩|기업인수목적|리츠", na=False)
@@ -80,6 +88,10 @@ def lowvol_backtest(
         vol_window: Trailing window for the realized-vol signal (default 60d).
         horizon: Rebalance/holding period in trading days (21 = monthly, the spec).
         adv_floor: Point-in-time trailing-ADV liquidity floor (백만원). ``0`` off.
+        adv_window: Trailing window (days) for the ADV measure.
+        cost_one_way: One-way transaction cost as a fraction (default 34bp).
+        min_names: Skip a rebalance with fewer than this many eligible names.
+        start_index: First date index to trade from (vol warm-up).
         long_only: Hold a long-only low-vol tilt and report ``gross`` as EXCESS
             over the eligible universe mean — the market-hedged form implementable
             without individual shorts (see :mod:`swing_it.strategies.hedge`).
@@ -120,6 +132,19 @@ def lowvol_rank_ic(
     forward return, with a Newey-West t and a regime-persistence split.
 
     Mirrors :func:`swing_it.strategies.pead.pead_rank_ic`; see it for semantics.
+
+    Args:
+        prices: Long ``code``/``date``/``close``/``trade_value``.
+        vol_window: Trailing window for the realized-vol signal.
+        horizon: Forward-return horizon in trading days (also the NW lag).
+        adv_floor: Trailing-ADV liquidity floor (백만원).
+        adv_window: Trailing window (days) for the ADV measure.
+        start_index: First date index evaluated (vol warm-up).
+        n_regimes: Number of equal chronological buckets for the persistence check.
+
+    Returns:
+        ``{"ic_mean", "ic_nw_t", "n_days", "frac_positive", "regimes"}`` as in
+        :func:`swing_it.strategies.pead.pead_rank_ic`.
     """
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
@@ -155,7 +180,9 @@ def select_lowvol_portfolio(
         meta: Optional ``code``/``name``/``market``/``sector`` for display and the
             SPAC/REIT exclusion. ``None`` disables both.
         asof: Rebalance date (``YYYY-MM-DD``); default = latest price date.
+        vol_window: Trailing window (days) of daily returns for the vol estimate.
         adv_floor: Trailing-ADV liquidity floor (백만원).
+        adv_window: Trailing window (days) for the ADV measure (excludes ``asof``).
         n_deciles: Number of cross-sectional deciles (extreme two are the book).
         min_names: Minimum eligible names to form a book (else empty frame).
 
@@ -163,6 +190,9 @@ def select_lowvol_portfolio(
         DataFrame (``side``, ``code``, ``name``, ``market``, ``vol_ann``,
         ``close``, ``weight``) — ``side`` in {"long", "short"}, ``weight`` equal
         within each leg. Empty if the universe is too thin at ``asof``.
+
+    Raises:
+        ValueError: ``asof`` is given but is not a price date in ``prices``.
     """
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
@@ -215,4 +245,10 @@ def select_lowvol_portfolio(
 
 
 def _empty_book() -> pd.DataFrame:
+    """Empty book frame with the :func:`select_lowvol_portfolio` columns.
+
+    Returns:
+        Zero-row DataFrame (``side``, ``code``, ``name``, ``market``, ``vol_ann``,
+        ``close``, ``weight``).
+    """
     return pd.DataFrame(columns=["side", "code", "name", "market", "vol_ann", "close", "weight"])

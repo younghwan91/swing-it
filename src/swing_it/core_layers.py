@@ -10,11 +10,26 @@ from types import ModuleType
 
 
 class CoreLayerMissing(ImportError):
-    """krx-quant-core 에 그 레이어가 없다."""
+    """krx-quant-core 에 그 레이어가 없다.
+
+    :func:`core_layer` 가 설치된 krx-quant-core 핀에 요청한 레이어 모듈이 없을 때 던진다.
+    메시지에 그 레이어를 쓰려면 러너를 어떻게 돌려야 하는지 적힌다.
+    """
 
 
 def core_layer(module: str) -> ModuleType:
-    """미배포 core 레이어를 import 한다. 없으면 무엇을 해야 하는지 말한다."""
+    """미배포 core 레이어를 import 한다. 없으면 무엇을 해야 하는지 말한다.
+
+    Args:
+        module: import 할 점 표기 모듈 경로(예 ``"krx_quant_core.risk"``).
+
+    Returns:
+        import 된 모듈 객체.
+
+    Raises:
+        CoreLayerMissing: ``krx_quant_core`` 의 모듈 자체가 없을 때(기본 핀에 없는 레이어).
+        ModuleNotFoundError: 그 레이어 안의 다른 의존성이 없을 때 — 가리지 않고 그대로 다시 던진다.
+    """
     try:
         return importlib.import_module(module)
     except ModuleNotFoundError as e:

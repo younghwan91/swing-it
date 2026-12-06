@@ -114,7 +114,11 @@ class PairFilter:
     swing_tag_set: frozenset[str] = SWING_SKIP_TAGS
 
     def describe(self) -> dict:
-        """원장·로그용 — 무엇을 켰는지 그대로 남긴다."""
+        """원장·로그용 — 무엇을 켰는지 그대로 남긴다.
+
+        Returns:
+            필드별 값 dict. ``swing_tag_set`` 은 기본 집합이면 ``"default"``, 아니면 정렬한 목록.
+        """
         return {
             "roundup": self.roundup,
             "fanout_max": self.fanout_max,
@@ -131,13 +135,27 @@ NO_FILTER = PairFilter(roundup=False, fanout_max=0, index_fanout_min=0, swing_ta
 
 
 def bracket_tag(title: str | None) -> str | None:
-    """제목 맨 앞 괄호 태그(공백 제거), 없으면 None."""
+    """제목 맨 앞 괄호 태그(공백 제거), 없으면 None.
+
+    Args:
+        title: 기사 제목(None 이면 빈 제목).
+
+    Returns:
+        괄호 안 태그(1~24자), 없으면 None.
+    """
     match = BRACKET_RE.match(title or "")
     return None if match is None else match.group(1).strip()
 
 
 def roundup_tag(title: str | None) -> str | None:
-    """The roundup column tag this title belongs to, or None."""
+    """The roundup column tag this title belongs to, or None.
+
+    Args:
+        title: Article title (None is treated as empty).
+
+    Returns:
+        The leading tag if it is in :data:`ROUNDUP_TAGS` or matches :data:`DATED_ROUNDUP_RE`, else None.
+    """
     tag = bracket_tag(title)
     if tag is not None and (tag in ROUNDUP_TAGS or DATED_ROUNDUP_RE.match(tag)):
         return tag
@@ -145,7 +163,16 @@ def roundup_tag(title: str | None) -> str | None:
 
 
 def index_token(title: str | None, related_count: int | None, floor: int) -> str | None:
-    """The index name that makes this a market-commentary mention, or None."""
+    """The index name that makes this a market-commentary mention, or None.
+
+    Args:
+        title: Article title (None is treated as empty).
+        related_count: Fan-out (companies tagged on the article); None means unknown and never fires.
+        floor: Minimum fan-out for the rule; 0 or less disables it.
+
+    Returns:
+        The first index token (sorted order) found in the title, or None.
+    """
     if floor <= 0 or related_count is None or related_count < floor:
         return None
     text = title or ""
@@ -156,7 +183,15 @@ def index_token(title: str | None, related_count: int | None, floor: int) -> str
 
 
 def swing_skip_tag(title: str | None, tags: frozenset[str] = SWING_SKIP_TAGS) -> str | None:
-    """스윙 판정에서 뺄 태그(장중 roundup 포함), 아니면 None — daytrade-it 원본과 같은 함수."""
+    """스윙 판정에서 뺄 태그(장중 roundup 포함), 아니면 None — daytrade-it 원본과 같은 함수.
+
+    Args:
+        title: 기사 제목.
+        tags: 스윙 전용 태그 집합.
+
+    Returns:
+        roundup 태그 또는 ``tags`` 에 든 맨 앞 태그, 아니면 None.
+    """
     tag = roundup_tag(title)
     if tag is not None:
         return tag
@@ -170,6 +205,14 @@ def skip_reason(title: str | None, related_count: int | None, cfg: PairFilter = 
     ``"roundup:<tag>"`` · ``"fanout:<n>"`` · ``"index:<token>:<n>"`` · ``"swing:<tag>"`` — 가장 좁은 규칙부터
     본다(운영 순서 그대로, 스윙 태그는 그 뒤). ``related_count=None`` (팬아웃을 모름)이면 팬아웃·지수 규칙은
     절대 발동하지 않는다.
+
+    Args:
+        title: 기사 제목.
+        related_count: 팬아웃(기사에 태그된 종목 수). None 이면 모름.
+        cfg: 필터 설정.
+
+    Returns:
+        위 형식의 사유 문자열, 판정할 쌍이면 None.
     """
     if cfg.roundup and (tag := roundup_tag(title)) is not None:
         return f"roundup:{tag}"
@@ -183,7 +226,16 @@ def skip_reason(title: str | None, related_count: int | None, cfg: PairFilter = 
 
 
 def keep_pair(title: str | None, related_count: int | None, cfg: PairFilter = STAGE1) -> bool:
-    """True 면 판정한다. :func:`skip_reason` 이 None 인 것과 같다."""
+    """True 면 판정한다. :func:`skip_reason` 이 None 인 것과 같다.
+
+    Args:
+        title: 기사 제목.
+        related_count: 팬아웃. None 이면 모름.
+        cfg: 필터 설정.
+
+    Returns:
+        판정할 쌍이면 True.
+    """
     return skip_reason(title, related_count, cfg) is None
 
 
@@ -191,6 +243,14 @@ def keep_pair(title: str | None, related_count: int | None, cfg: PairFilter = ST
 
 
 def filter_from_args(args: argparse.Namespace) -> PairFilter:
+    """:func:`add_filter_args` 로 받은 인자 → 필터 설정(태그 집합은 기본값).
+
+    Args:
+        args: 파싱된 인자.
+
+    Returns:
+        필터 설정.
+    """
     return PairFilter(
         roundup=not args.no_roundup,
         fanout_max=args.fanout_max,
@@ -200,6 +260,11 @@ def filter_from_args(args: argparse.Namespace) -> PairFilter:
 
 
 def add_filter_args(ap: argparse.ArgumentParser) -> None:
+    """판정 전 필터 인자 묶음을 파서에 더한다(기본값 = :data:`STAGE1`).
+
+    Args:
+        ap: 인자를 더할 파서.
+    """
     g = ap.add_argument_group("판정 전 필터 (기본 = 스윙 2호 1단계)")
     g.add_argument("--no-roundup", action="store_true", help="roundup 태그 규칙 끔")
     g.add_argument("--fanout-max", type=int, default=STAGE1.fanout_max, help="팬아웃 상한, 0 = 끔")

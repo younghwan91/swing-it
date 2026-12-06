@@ -37,10 +37,7 @@ import pandas as pd
 
 # Frozen universe hyperparameters (pre-registered — do not tune per experiment).
 CAP_RANK = (100, 400)       # market-cap rank band (exclude mega 1–100, keep 101–400)
-ADV_FLOOR = 10000.0         # 20d ADV ≥ 10억 (백만원 units: 10000 = 10억)
-# Absolute small-mid band (원): 3천억–2조. Chosen over pure "<3천억" small-cap for
-# adequate sample size against a liquidity-pre-filtered backfill (see module note).
-CAP_BAND = (3.0e11, 2.0e12)
+ADV_FLOOR = 10000.0         # 20d ADV ≥ 100억 (백만원 units: 10000 = 100억)
 
 
 def smallmid_universe(
@@ -98,13 +95,37 @@ RANK_BAND_ADV_FLOOR = 20000.0
 
 
 def m0_mask(t: int, sig: np.ndarray, adv: np.ndarray, in_u: np.ndarray, *, adv_floor: float = RANK_BAND_ADV_FLOOR) -> np.ndarray:
-    """M0(t) = ① 신호 유한 ∧ ② 20일 ADV ≥ 하한(백만원, core ``_trailing_adv``) ∧ ③ U_t."""
+    """M0(t) = ① 신호 유한 ∧ ② 20일 ADV ≥ 하한(백만원, core ``_trailing_adv``) ∧ ③ U_t.
+
+    Args:
+        t: 날짜 열 번호.
+        sig: 종목 × 날짜 신호 배열.
+        adv: 종목 × 날짜 20일 평균 거래대금(백만원).
+        in_u: 날짜 ``t`` 의 U_t 소속(종목 길이 불리언).
+        adv_floor: ADV 하한(백만원).
+
+    Returns:
+        종목 길이 불리언 마스크.
+    """
     return np.isfinite(sig[:, t]) & (adv[:, t] >= adv_floor) & in_u
 
 
 def rank_band_eligible(t: int, sig: np.ndarray, adv: np.ndarray, cap: np.ndarray, in_u: np.ndarray, *,
                        adv_floor: float = RANK_BAND_ADV_FLOOR, cap_rank: tuple[int, int] = RANK_BAND) -> np.ndarray:
-    """eligible(t) — M0(t) 안의 시총 순위 띠(행 번호, 시총 내림차순, 동률은 행 순서)."""
+    """eligible(t) — M0(t) 안의 시총 순위 띠(행 번호, 시총 내림차순, 동률은 행 순서).
+
+    Args:
+        t: 날짜 열 번호.
+        sig: 종목 × 날짜 신호 배열.
+        adv: 종목 × 날짜 20일 평균 거래대금(백만원).
+        cap: 종목 × 날짜 시가총액. 시총이 없는(NaN) 종목은 띠에서 빠진다.
+        in_u: 날짜 ``t`` 의 U_t 소속(종목 길이 불리언).
+        adv_floor: ADV 하한(백만원).
+        cap_rank: 순위 띠 ``(lo, hi]`` — ``order[lo:hi]``.
+
+    Returns:
+        적격 종목의 행 번호 배열(시총 내림차순).
+    """
     ok = np.isfinite(sig[:, t]) & (adv[:, t] >= adv_floor) & in_u & np.isfinite(cap[:, t])
     liq = np.flatnonzero(ok)
     order = liq[np.argsort(-cap[liq, t], kind="stable")]
@@ -112,7 +133,18 @@ def rank_band_eligible(t: int, sig: np.ndarray, adv: np.ndarray, cap: np.ndarray
 
 
 def u_exclusion(t: int, sig: np.ndarray, adv: np.ndarray, in_u: np.ndarray, *, adv_floor: float = RANK_BAND_ADV_FLOOR) -> float:
-    """①∧② 중 ③(U_t) 때문에 빠진 비율."""
+    """①∧② 중 ③(U_t) 때문에 빠진 비율.
+
+    Args:
+        t: 날짜 열 번호.
+        sig: 종목 × 날짜 신호 배열.
+        adv: 종목 × 날짜 20일 평균 거래대금(백만원).
+        in_u: 날짜 ``t`` 의 U_t 소속(종목 길이 불리언).
+        adv_floor: ADV 하한(백만원).
+
+    Returns:
+        탈락 비율. ①∧② 가 0 종목이면 NaN.
+    """
     base = np.isfinite(sig[:, t]) & (adv[:, t] >= adv_floor)
     n = int(base.sum())
     return float((base & ~in_u).sum() / n) if n else float("nan")
@@ -125,6 +157,17 @@ def u_exclusion_causes(t: int, sig: np.ndarray, adv: np.ndarray, cap: np.ndarray
     - ``cap_missing``: U_t 밖이고 시총도 없다 — 주식수 원천 공백일 수 있다.
     - ``risk_model``: 시총은 있는데 U_t 밖이다 — 위험모델 탈락.
     - ``cap_missing_in_u``: U_t 안인데 시총이 없어 띠 순위에서 빠졌다.
+
+    Args:
+        t: 날짜 열 번호.
+        sig: 종목 × 날짜 신호 배열.
+        adv: 종목 × 날짜 20일 평균 거래대금(백만원).
+        cap: 종목 × 날짜 시가총액.
+        in_u: 날짜 ``t`` 의 U_t 소속(종목 길이 불리언).
+        adv_floor: ADV 하한(백만원).
+
+    Returns:
+        위 세 키의 비율 dict. ①∧② 가 0 종목이면 전부 NaN.
     """
     base = np.isfinite(sig[:, t]) & (adv[:, t] >= adv_floor)
     n = int(base.sum())

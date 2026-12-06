@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 from collections import OrderedDict
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -26,6 +27,9 @@ from krx_quant_core.backtest.panels import (
     lookup_panel,
     panel_pivot,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 __all__ = [
     "PANEL_CACHE",
@@ -44,15 +48,34 @@ __all__ = [
 
 
 def ffill_axis1(C: np.ndarray) -> np.ndarray:
-    """가로(날짜) 방향 앞 채우기 — NaN 만 채우고 값은 복사한다. 앞머리 NaN 은 그대로다. core ``_ffill_axis1_nb`` 와 비트까지 같다."""
+    """가로(날짜) 방향 앞 채우기 — NaN 만 채우고 값은 복사한다. 앞머리 NaN 은 그대로다. core ``_ffill_axis1_nb`` 와 비트까지 같다.
+
+    Args:
+        C: 2차원 ``codes × dates`` 배열(float64 로 바꿔 읽는다).
+
+    Returns:
+        같은 모양의 새 float64 배열. 입력은 건드리지 않는다.
+    """
     C = np.asarray(C, dtype=np.float64)
     idx = np.where(~np.isnan(C), np.arange(C.shape[1]), 0)
     np.maximum.accumulate(idx, axis=1, out=idx)
     return C[np.arange(C.shape[0])[:, None], idx]
 
 
-def yoy_panels(earnings_panel, codes, dates):
-    """Pivot the long earnings panel to code×date ``yoy`` and ``age_days`` arrays."""
+def yoy_panels(
+    earnings_panel: pd.DataFrame, codes: Sequence[str], dates: Sequence[str]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Pivot the long earnings panel to code×date ``yoy`` and ``age_days`` arrays.
+
+    Args:
+        earnings_panel: Long ``code``/``date``/``yoy`` (+ optional ``age_days``).
+        codes: Row axis (stock codes) of the output arrays.
+        dates: Column axis (dates) of the output arrays.
+
+    Returns:
+        ``(yoy, age)`` float arrays of shape ``(len(codes), len(dates))``; missing
+        cells are ``NaN``, and ``age`` is all ``NaN`` without an ``age_days`` column.
+    """
     yoy = (
         earnings_panel.pivot_table(index="code", columns="date", values="yoy", aggfunc="first")
         .reindex(index=codes, columns=dates).to_numpy(float)
@@ -67,11 +90,27 @@ def yoy_panels(earnings_panel, codes, dates):
     return yoy, age
 
 
-def resolve_signal(earnings_panel, signal_panel, codes, dates):
+def resolve_signal(
+    earnings_panel: pd.DataFrame | None,
+    signal_panel: pd.DataFrame | None,
+    codes: Sequence[str],
+    dates: Sequence[str],
+) -> tuple[np.ndarray, np.ndarray]:
     """Return ``(sig, age)`` code×date arrays from the YoY panel or a precomputed
     ``signal_panel`` (long ``code``/``date``/``signal`` — e.g. a PEAD+value blend
     from :func:`swing_it.features.fundamentals.blend_rank`). Freshness (``age``)
     only applies to the raw YoY path; it is ``NaN`` for a precomputed signal.
+
+    Args:
+        earnings_panel: Long ``code``/``date``/``yoy`` panel, used when
+            ``signal_panel`` is ``None`` (may be ``None`` otherwise).
+        signal_panel: Optional precomputed long ``code``/``date``/``signal`` panel;
+            takes precedence over ``earnings_panel``.
+        codes: Row axis (stock codes) of the output arrays.
+        dates: Column axis (dates) of the output arrays.
+
+    Returns:
+        ``(sig, age)`` float arrays of shape ``(len(codes), len(dates))``.
     """
     if signal_panel is not None:
         sig = (
@@ -92,6 +131,16 @@ def resolve_signal(earnings_panel, signal_panel, codes, dates):
 
 
 def _panel_cache_key(prices: pd.DataFrame, value: str) -> tuple:
+    """Content key for :class:`PanelCache`: value column, shape and a SHA-1 digest.
+
+    Args:
+        prices: Long frame with ``code``, ``date`` and ``value`` columns.
+        value: Column to be pivoted.
+
+    Returns:
+        ``(value, shape, digest)`` over the ``code``/``date``/``value`` columns
+        (index excluded), so equal-content frames share a key.
+    """
     sub = prices[["code", "date", value]]
     digest = hashlib.sha1(
         pd.util.hash_pandas_object(sub, index=False).to_numpy().tobytes()
@@ -100,7 +149,16 @@ def _panel_cache_key(prices: pd.DataFrame, value: str) -> tuple:
 
 
 class PanelCache:
-    """A tiny content-keyed LRU cache for :func:`panel_pivot` results."""
+    """A tiny content-keyed LRU cache for :func:`panel_pivot` results.
+
+    Args:
+        maxsize: Maximum number of cached pivots (LRU eviction beyond it).
+
+    Attributes:
+        maxsize: Maximum number of cached pivots.
+        hits: Cache hits since construction or the last :meth:`clear`.
+        misses: Cache misses since construction or the last :meth:`clear`.
+    """
 
     #: 기본 4 = (close, trade_value) x 서로 다른 prices 프레임 2개. 스윕은 같은
     #: 프레임을 재사용하므로 이걸로 캐시 이득은 그대로 나온다. 전 종목 code x date
@@ -113,6 +171,16 @@ class PanelCache:
         self.misses = 0
 
     def panel_pivot(self, prices: pd.DataFrame, value: str) -> pd.DataFrame:
+        """Cached :func:`panel_pivot` — return the stored pivot for equal content.
+
+        Args:
+            prices: Long frame with ``code``, ``date`` and ``value`` columns.
+            value: Column to pivot.
+
+        Returns:
+            The ``code × date`` pivot (abs). A hit returns the *same* cached
+            object, so callers must not mutate it.
+        """
         key = _panel_cache_key(prices, value)
         if key in self._store:
             self.hits += 1
@@ -126,6 +194,7 @@ class PanelCache:
         return result
 
     def clear(self) -> None:
+        """Drop every cached pivot and reset the hit/miss counters."""
         self._store.clear()
         self.hits = 0
         self.misses = 0
@@ -137,7 +206,15 @@ PANEL_CACHE = PanelCache()
 
 
 def cached_panel_pivot(prices: pd.DataFrame, value: str) -> pd.DataFrame:
-    """Session-scoped cached wrapper over :func:`panel_pivot` (see :data:`PANEL_CACHE`)."""
+    """Session-scoped cached wrapper over :func:`panel_pivot` (see :data:`PANEL_CACHE`).
+
+    Args:
+        prices: Long frame with ``code``, ``date`` and ``value`` columns.
+        value: Column to pivot.
+
+    Returns:
+        The (shared, do-not-mutate) ``code × date`` pivot.
+    """
     return PANEL_CACHE.panel_pivot(prices, value)
 
 
@@ -147,6 +224,12 @@ class PriceArrays:
 
     A plain struct, not a closure — it holds only the four fields it needs, so
     it never pins an enclosing scope's frames alive.
+
+    Attributes:
+        C: Close panel, ``codes × dates`` (abs, own copy).
+        V: Trade-value panel aligned to ``C`` (own copy).
+        codes: Row axis (stock codes).
+        dates: Column axis (dates).
     """
 
     C: np.ndarray          # close, codes x dates
@@ -168,6 +251,14 @@ def price_arrays(prices: pd.DataFrame, *, cache: bool = True) -> PriceArrays:
     one backtest's write corrupt the next one's prices through the shared cache.
     ``V`` happens to be materialised by the reindex today, but callers must not
     have to know which of the two is safe — so the rule is uniform.
+
+    Args:
+        prices: Long ``code``/``date``/``close``/``trade_value`` frame.
+        cache: Route the pivots through :data:`PANEL_CACHE` (default) instead of
+            pivoting afresh.
+
+    Returns:
+        :class:`PriceArrays` with ``C``/``V`` on the close pivot's axes.
     """
     pivot = cached_panel_pivot if cache else panel_pivot
     close = pivot(prices, "close")

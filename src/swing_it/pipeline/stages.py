@@ -20,6 +20,22 @@ _KOREAN = {
 
 
 class Stage(IntEnum):
+    """파이프라인 11단계. 값(1~11)이 곧 순서다.
+
+    Attributes:
+        UNIVERSE: 1단계 유니버스.
+        DATA: 2단계 데이터.
+        ALPHA: 3단계 알파 발굴.
+        ALPHA_VALIDATION: 4단계 알파 검증(IC/ICIR).
+        FORECAST: 5단계 ML 수익률 예측.
+        RISK_MODEL: 6단계 팩터 위험모델.
+        PORTFOLIO: 7단계 포트폴리오 최적화.
+        COSTS: 8단계 거래비용 모델.
+        BACKTEST: 9단계 백테스트.
+        EXECUTION: 10단계 주문 실행.
+        ATTRIBUTION: 11단계 성과 기여·모니터링.
+    """
+
     UNIVERSE = 1
     DATA = 2
     ALPHA = 3
@@ -34,15 +50,35 @@ class Stage(IntEnum):
 
     @property
     def ko(self) -> str:
+        """단계의 한국어 이름.
+
+        Returns:
+            ``"유니버스"`` 같은 한국어 이름.
+        """
         return _KOREAN[int(self)]
 
     @property
     def label(self) -> str:
+        """번호를 붙인 표시 이름.
+
+        Returns:
+            ``"1단계 유니버스"`` 같은 문자열.
+        """
         return f"{int(self)}단계 {self.ko}"
 
     @classmethod
     def parse(cls, value: "Stage | int | str") -> "Stage":
-        """번호·영문 이름을 받는다. 모르는 값은 ``ValueError``."""
+        """번호·영문 이름을 받는다. 모르는 값은 ``ValueError``.
+
+        Args:
+            value: ``Stage``, 단계 번호(정수 또는 숫자 문자열), 또는 대소문자 무관 영문 이름(``"backtest"``).
+
+        Returns:
+            해당 ``Stage``.
+
+        Raises:
+            ValueError: 모르는 번호나 이름일 때.
+        """
         if isinstance(value, Stage):
             return value
         if isinstance(value, str) and not value.strip().isdigit():

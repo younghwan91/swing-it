@@ -27,6 +27,7 @@ import os
 import random
 import sys
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -56,6 +57,14 @@ RUNS = LABELSET / "runs"
 FIELDS = ("subject", "persistence", "sentiment_direction", "freshness", "reports_price_move")
 
 def _key() -> str:
+    """API 키를 환경변수에서 읽는다(값은 찍지 않는다).
+
+    Returns:
+        ``ANTHROPIC_API_KEY`` 값.
+
+    Raises:
+        SystemExit: 환경변수가 없거나 비었을 때.
+    """
     k = os.environ.get("ANTHROPIC_API_KEY")
     if not k:
         sys.exit("ANTHROPIC_API_KEY 필요")
@@ -63,6 +72,19 @@ def _key() -> str:
 
 
 def _post(body: dict) -> dict:
+    """Messages API 동기 호출 한 번. 429·5xx·네트워크 오류는 5·10·15초 쉬고 최대 4번 시도한다.
+
+    Args:
+        body: Messages API 요청 본문.
+
+    Returns:
+        응답 JSON(오류 응답이어도 재시도 대상이 아니면 그대로).
+
+    Raises:
+        httpx.HTTPError: 네 번째 시도도 재시도 대상 상태·네트워크 오류일 때.
+        ValueError: 네 번째 시도의 응답이 JSON 이 아닐 때.
+        SystemExit: ``ANTHROPIC_API_KEY`` 가 없을 때(:func:`_key`).
+    """
     h = {"x-api-key": _key(), "anthropic-version": "2023-06-01", "content-type": "application/json"}
     for attempt in range(4):
         try:
@@ -80,10 +102,26 @@ def _post(body: dict) -> dict:
 
 
 def _text(resp: dict) -> str:
+    """응답의 text 블록을 이어 붙인다(생각 블록 등은 뺀다).
+
+    Args:
+        resp: Messages API 응답 JSON.
+
+    Returns:
+        text 블록 문자열을 이은 것(없으면 빈 문자열).
+    """
     return "".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text")
 
 
-def cmd_sample(args) -> None:
+def cmd_sample(args: argparse.Namespace) -> None:
+    """``sample`` — 400쌍 표본(main 260 + 나머지 140)을 뽑아 train/val/test 로 나눠 :data:`SAMPLE` 에 쓴다.
+
+    Args:
+        args: ``seed``·``pairs``·``cache45`` 를 가진 파싱된 인자.
+
+    Raises:
+        SystemExit: ``--cache45`` 가 없을 때.
+    """
     # 표본은 4.5 판정의 subject 로 층화했다(main 260 + 나머지 140) — 같은 표본을 다시 뽑으려면 그 캐시가 있어야 한다.
     if not args.cache45:
         sys.exit(f"sample 은 Haiku 4.5 판정 캐시로 층화한다 — {CACHE45_ARCHIVE} 에서 universe_v2.jsonl 을 풀어 "
@@ -110,6 +148,14 @@ def cmd_sample(args) -> None:
 
 
 def _teacher_one(p: dict) -> dict:
+    """교사(Opus 5.5) 라벨 한 건 — 운영 system + 채점표 + rationale 요구.
+
+    Args:
+        p: 표본 행(쌍 JSONL 형식).
+
+    Returns:
+        ``{"key", "usage", "stop"}`` 에 성공이면 ``"teacher"``(필드 + rationale), 파싱 실패면 ``"error"``.
+    """
     _, user = build_prompt(
         code=p["code"],
         name=p["name"],
@@ -145,7 +191,12 @@ def _teacher_one(p: dict) -> dict:
     return out
 
 
-def cmd_teacher(args) -> None:
+def cmd_teacher(args: argparse.Namespace) -> None:
+    """``teacher`` — 아직 라벨이 없는 표본 행에 교사 라벨을 매겨 :data:`TEACHER` 에 덧붙인다(재개 가능).
+
+    Args:
+        args: ``workers`` 를 가진 파싱된 인자.
+    """
     sample = [json.loads(line) for line in SAMPLE.open()]
     done = {json.loads(line)["key"] for line in TEACHER.open()} if TEACHER.exists() else set()
     todo = [p for p in sample if p["key"] not in done]
@@ -190,6 +241,14 @@ _NEG = _re.compile(r"적자|감소|하락|취소|해지|소송|제재|리콜|부
 
 
 def rules_label(p: dict) -> dict:
+    """LLM 없는 키워드 규칙 기준선 라벨.
+
+    Args:
+        p: 표본 행(``title``·``body``·``name``).
+
+    Returns:
+        :data:`FIELDS` 다섯 필드의 dict.
+    """
     t = f"{p['title']} {p.get('body') or ''}"
     title = p["title"]
     name = p.get("name") or ""
@@ -220,6 +279,18 @@ PROMPTS = (
 
 
 def haiku_request(p: dict, variant: str) -> dict:
+    """Haiku 5.5 프롬프트 변형의 요청 본문.
+
+    Args:
+        p: 표본 행.
+        variant: ``v2`` (운영 그대로), ``v3`` (:data:`V3_EXTRA`), 그 밖은 :data:`PROMPTS` 의 ``<variant>.txt`` 보충.
+
+    Returns:
+        Messages API 요청 본문(생각 끔).
+
+    Raises:
+        OSError: 보충 파일이 없을 때.
+    """
     system, user = build_prompt(
         code=p["code"],
         name=p["name"],
@@ -242,7 +313,15 @@ def haiku_request(p: dict, variant: str) -> dict:
     }
 
 
-def _haiku_one(arg) -> tuple[str, dict | None]:
+def _haiku_one(arg: tuple[dict, str]) -> tuple[str, dict | None]:
+    """Haiku 5.5 판정 한 건(스레드 풀 ``map`` 용).
+
+    Args:
+        arg: (표본 행, 변형 이름).
+
+    Returns:
+        (쌍 키, 파싱된 필드 dict — 스키마 위반이면 None).
+    """
     p, variant = arg
     txt = _text(_post(haiku_request(p, variant)))
     try:
@@ -251,7 +330,14 @@ def _haiku_one(arg) -> tuple[str, dict | None]:
         return p["key"], None
 
 
-def cmd_eval(args) -> None:
+def cmd_eval(args: argparse.Namespace) -> None:
+    """``eval`` — 변형 하나를 한 split 에서 채점하고 요약을 :data:`RUNS` ``/summary.jsonl`` 에 덧붙인다.
+
+    ``--variant rules`` 면 키워드 기준선, 그 밖은 Haiku 5.5 판정(``<variant>_<split>_r<rep>.jsonl`` 로 재개).
+
+    Args:
+        args: ``variant``·``split``·``rep``·``workers``·``baseline45`` 를 가진 파싱된 인자.
+    """
     sample = {p["key"]: p for p in map(json.loads, SAMPLE.open())}
     teacher = {r["key"]: r["teacher"] for r in map(json.loads, TEACHER.open()) if "teacher" in r}
     keys = [k for k, p in sample.items() if p["split"] == args.split and k in teacher]
@@ -281,7 +367,14 @@ def cmd_eval(args) -> None:
 
 
 def is_event(v: dict) -> bool:
-    """스윙 사건 정의(사전등록) — main · 호재 · 비반복 · 주가보도 아님."""
+    """스윙 사건 정의(사전등록) — main · 호재 · 비반복 · 주가보도 아님.
+
+    Args:
+        v: 판정 필드 dict.
+
+    Returns:
+        스윙 사건이면 True.
+    """
     return (
         v["subject"] == "main"
         and v["sentiment_direction"] == 1
@@ -290,9 +383,21 @@ def is_event(v: dict) -> bool:
     )
 
 
-def report(keys, teacher, cand, sample, name, baseline45: bool = False) -> dict:
+def report(keys: list[str], teacher: dict[str, dict], cand: dict[str, dict | None], sample: dict[str, dict],
+           name: str, baseline45: bool = False) -> dict:
     """채점 요약을 찍고 돌려준다. ``baseline45`` 면 표본 행에 박힌 Haiku 4.5 판정(``v45``)과의 비교 열도 찍는다 —
     기본 끔(2026-10-12 Haiku 5.5 단일화). 켜도 ``v45`` 가 없는 표본 행이 있으면 그 열은 건너뛴다. 반환값엔 넣지 않는다.
+
+    Args:
+        keys: 채점할 쌍 키(교사 라벨이 있는 것).
+        teacher: 쌍 키 → 교사 라벨.
+        cand: 쌍 키 → 후보 판정(파싱 실패는 None 또는 없음).
+        sample: 쌍 키 → 표본 행.
+        name: 출력 머리말.
+        baseline45: Haiku 4.5 기준선 열을 찍는다.
+
+    Returns:
+        ``n``·``parsed``·``event_f1``·``pers_acc``·``pers_macro_main``·``acc_<필드>`` 요약.
     """
     ok = [k for k in keys if cand.get(k)]
     b45 = baseline45 and all(sample[k].get("v45") for k in ok)
@@ -315,7 +420,15 @@ def report(keys, teacher, cand, sample, name, baseline45: bool = False) -> dict:
     pers = sum(cand[k]["persistence"] == teacher[k]["persistence"] for k in te) / max(1, len(te))
     tm = [k for k in ok if teacher[k]["subject"] == "main"]
 
-    def macro(get):
+    def macro(get: Callable[[str], str]) -> tuple[float, list[float]]:
+        """교사 main 행에서 persistence 세 부류의 macro-F1.
+
+        Args:
+            get: 쌍 키 → 예측 persistence.
+
+        Returns:
+            (macro-F1, 부류별 F1 [one_off, multi_quarter, structural]).
+        """
         f1s = []
         for c in ("one_off", "multi_quarter", "structural"):
             tp_ = sum(get(k) == c and teacher[k]["persistence"] == c for k in tm)
@@ -353,6 +466,7 @@ def report(keys, teacher, cand, sample, name, baseline45: bool = False) -> dict:
 
 
 def main() -> None:
+    """CLI — ``sample`` · ``teacher`` · ``eval`` 하위 명령으로 보낸다."""
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sample")

@@ -46,14 +46,28 @@ PAGE_SIZE = 20
 
 
 def build_article_url(news_id: str) -> str:
-    """krx-news-client ``scrapers.toss.build_article_url`` 과 같은 URL(DB ``news_articles.url``)."""
+    """krx-news-client ``scrapers.toss.build_article_url`` 과 같은 URL(DB ``news_articles.url``).
+
+    Args:
+        news_id: 토스 newsId.
+
+    Returns:
+        토스 기사 URL.
+    """
     content_params = json.dumps({"id": news_id}, ensure_ascii=False, separators=(",", ":"))
     query = urllib.parse.urlencode({"contentType": "news", "contentParams": content_params})
     return f"https://tossinvest.com/news?{query}"
 
 
 def news_id_from_url(url: str | None) -> str | None:
-    """:func:`build_article_url` 의 역 — 토스 newsId, 못 읽으면 None."""
+    """:func:`build_article_url` 의 역 — 토스 newsId, 못 읽으면 None.
+
+    Args:
+        url: 토스 기사 URL 또는 None.
+
+    Returns:
+        newsId 문자열, 못 읽으면 None.
+    """
     if not url:
         return None
     try:
@@ -64,18 +78,39 @@ def news_id_from_url(url: str | None) -> str | None:
 
 
 def db_article_id(news_id: str) -> str:
-    """quant-airflow ``news_articles.id`` (= krx-news-client ``make_article_id('toss', url)``)."""
+    """quant-airflow ``news_articles.id`` (= krx-news-client ``make_article_id('toss', url)``).
+
+    Args:
+        news_id: 토스 newsId.
+
+    Returns:
+        ``"toss:" + md5(url)[:12]``.
+    """
     digest = hashlib.md5(build_article_url(news_id).encode()).hexdigest()[:12]  # noqa: S324 — id 유도, 보안 아님
     return f"toss:{digest}"
 
 
 def pair_key_article(db_id: str) -> str:
-    """DB 기사 id → 판정 캐시 키의 기사 부분(uuid5)."""
+    """DB 기사 id → 판정 캐시 키의 기사 부분(uuid5).
+
+    Args:
+        db_id: ``news_articles.id``.
+
+    Returns:
+        ``uuid5(TOSS_NEWS_NAMESPACE, db_id)`` 문자열.
+    """
     return str(uuid5(TOSS_NEWS_NAMESPACE, db_id))
 
 
 def live_article_id(news_id: str) -> str:
-    """토스 newsId → 운영 데몬의 기사 키(uuid5). ``pair_key_article(db_article_id(news_id))`` 와 같다."""
+    """토스 newsId → 운영 데몬의 기사 키(uuid5). ``pair_key_article(db_article_id(news_id))`` 와 같다.
+
+    Args:
+        news_id: 토스 newsId.
+
+    Returns:
+        uuid5 문자열.
+    """
     return pair_key_article(db_article_id(news_id))
 
 
@@ -84,6 +119,13 @@ def select_universe(daily_values: dict[str, float], size: int = UNIVERSE_SIZE) -
 
     6자리 숫자 코드·양수 거래대금만. ``069500`` 은 **여기서 빼지 않는다**: 운영 순회기는 이 목록 순서대로
     페이지를 요청하므로(:func:`simulate_sweep`) 순서 재현에는 그대로 둬야 한다. 피드가 없으니 쌍은 안 생긴다.
+
+    Args:
+        daily_values: 전 거래일 ``{code: 거래대금}``.
+        size: 유니버스 크기.
+
+    Returns:
+        유니버스 코드 목록(순회 순서).
     """
     candidates = [c for c, v in daily_values.items() if v > 0 and len(c) == 6 and c.isdigit()]
     candidates.sort(key=lambda c: (-daily_values[c], c))
@@ -92,7 +134,14 @@ def select_universe(daily_values: dict[str, float], size: int = UNIVERSE_SIZE) -
 
 @dataclass(frozen=True)
 class SweepRequest:
-    """One Toss request of the sweep: a company news page, or an article detail."""
+    """One Toss request of the sweep: a company news page, or an article detail.
+
+    Attributes:
+        kind: ``"page"`` or ``"detail"``.
+        code: Company code whose page was (or is) requested.
+        page: 1-based page number (for a detail, the page it was found on).
+        news_id: Article news id for a detail request; None for a page.
+    """
 
     kind: str  # "page" | "detail"
     code: str
@@ -112,9 +161,25 @@ class SweepCursor:
         the next page of the same code follows those details;
       * otherwise the next code's page 1.
     `page_result` must be called for each page request before `next_request`.
+
+    Attributes:
+        universe: Codes in visiting order (a copy of the input).
+        stale_before: Items published before this are never fetched in detail.
+        page_size: Page size of a company news page.
+        seen: News ids already detailed today (via any code).
     """
 
     def __init__(self, universe: list[str], stale_before: dt.datetime, page_size: int = PAGE_SIZE) -> None:
+        """Start a sweep at the first code's page 1.
+
+        Args:
+            universe: Codes in visiting order.
+            stale_before: Staleness cutoff for detail requests.
+            page_size: Page size; a full all-new page triggers the next page.
+
+        Raises:
+            ValueError: If ``universe`` is empty.
+        """
         if not universe:
             raise ValueError("empty universe")
         self.universe = list(universe)
@@ -126,6 +191,14 @@ class SweepCursor:
         self._awaiting: SweepRequest | None = None
 
     def next_request(self) -> SweepRequest:
+        """The next request in sweep order.
+
+        Returns:
+            A pending detail/next-page request, or else the next code's page 1.
+
+        Raises:
+            RuntimeError: If the previous page request's result has not been recorded.
+        """
         if self._awaiting is not None:
             raise RuntimeError(f"page_result not recorded for {self._awaiting}")
         if not self._pending:
@@ -140,7 +213,18 @@ class SweepCursor:
     def page_result(
         self, request: SweepRequest, items: Sequence[tuple[str | None, dt.datetime | None]]
     ) -> list[str]:
-        """Record a page's (news id, createdAt) items (empty on an HTTP error); new ids."""
+        """Record a page's (news id, createdAt) items (empty on an HTTP error); new ids.
+
+        Args:
+            request: The page request just served (must be the one awaiting a result).
+            items: The page's (news id, createdAt) items, newest first.
+
+        Returns:
+            News ids that are new and not stale, in page order (each queued for one detail request).
+
+        Raises:
+            RuntimeError: If ``request`` is not the page request awaiting a result.
+        """
         if request != self._awaiting:
             raise RuntimeError(f"unexpected page result for {request}")
         self._awaiting = None
@@ -165,6 +249,15 @@ def page_items(
 
     `listing` is the code's (createdAt, news id) sorted ascending; an article is
     listed once createdAt <= `at`.
+
+    Args:
+        listing: The code's (createdAt, news id) pairs, sorted ascending.
+        at: The request's start time.
+        page: 1-based page number.
+        page_size: Items per page.
+
+    Returns:
+        Up to ``page_size`` (news id, createdAt) items, newest first; empty past the last page.
     """
     visible = bisect.bisect_right(listing, (at, "\U0010ffff"))
     hi = visible - (page - 1) * page_size
@@ -192,6 +285,20 @@ def simulate_sweep(
     interval later; a page lists the code's `arrivals` published by the
     request's start (`page_items`); an article's discovery time is when its
     detail request completes. Articles never reached before `end` are absent.
+
+    Args:
+        universe: Codes in visiting order.
+        day: The trading day replayed.
+        arrivals: Per code, its (news id, createdAt) articles.
+        stale_before: Items published before this are never detailed.
+        start: First request time on ``day`` (KST).
+        end: No request starts at or after this time (KST).
+        interval: Duration of one request.
+        page_size: Items per page.
+        trace: If given, every issued request is appended to it.
+
+    Returns:
+        News id -> discovery time (KST). Empty for an empty universe.
     """
     found: dict[str, dt.datetime] = {}
     if not universe:

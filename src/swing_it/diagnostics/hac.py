@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 import numpy as np
+
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
 NW_LAG = 2
 
 
-def ols_hac(y, X, lag: int = NW_LAG) -> dict:
+def ols_hac(y: ArrayLike, X: ArrayLike, lag: int = NW_LAG) -> dict[str, Any]:
     """OLS + Newey-West(Bartlett, ``lag``) 샌드위치. 자유도 보정 없음 — 상수만이면 core ``newey_west_t`` 와 같다.
 
     ``X`` 는 상수 열을 포함하지 않는다(여기서 붙인다). 유한하지 않은 행은 뺀다.
+
+    Args:
+        y: 종속 변수(길이 n).
+        X: 설명 변수(n 행, 1차원이면 한 열). 상수 열은 넣지 않는다.
+        lag: Newey-West 지연 수.
+
+    Returns:
+        ``{"n", "alpha", "t_alpha", "beta", "t_beta", "r2"}``. 유한한 행이 ``열 수 + 1 + lag + 2`` 개보다 적으면
+        n 외의 값은 NaN 이다. se=0 인 계수의 t 는 NaN.
     """
     y = np.asarray(y, dtype=np.float64)
     X = np.asarray(X, dtype=np.float64).reshape(len(y), -1)
@@ -39,7 +53,15 @@ def ols_hac(y, X, lag: int = NW_LAG) -> dict:
 
 
 def nw_t_rows(X: np.ndarray, lag: int = NW_LAG) -> np.ndarray:
-    """행마다 core ``newey_west_t`` 의 t(평균/HAC se). se=0 이면 NaN."""
+    """행마다 core ``newey_west_t`` 의 t(평균/HAC se). se=0 이면 NaN.
+
+    Args:
+        X: 행 = 계열, 열 = 시점인 2차원 배열.
+        lag: Newey-West 지연 수.
+
+    Returns:
+        행별 t 값 배열.
+    """
     X = np.asarray(X, dtype=np.float64)
     n = X.shape[1]
     mu = X.mean(axis=1)

@@ -32,7 +32,7 @@ import pandas as pd
 def _to_presence(
     codes: list,
     dates: list,
-    panel,
+    panel: pd.DataFrame | np.ndarray,
 ) -> np.ndarray:
     """(codes × dates) 불리언 존재행렬로 정규화.
 
@@ -42,6 +42,17 @@ def _to_presence(
 
     DataFrame 이면 (codes, dates) 로 reindex 한다. ndarray 이면 shape 가
     ``(len(codes), len(dates))`` 와 일치해야 한다.
+
+    Args:
+        codes: 행 라벨(종목코드).
+        dates: 열 라벨(날짜).
+        panel: 위 규칙의 존재행렬 또는 종가 패널.
+
+    Returns:
+        ``(len(codes), len(dates))`` 불리언 배열(유한 & 양수 = 존재).
+
+    Raises:
+        ValueError: ndarray 의 shape 가 ``(len(codes), len(dates))`` 와 다를 때.
     """
     if isinstance(panel, pd.DataFrame):
         arr = panel.reindex(index=codes, columns=dates).to_numpy(dtype=float)
@@ -56,7 +67,7 @@ def _to_presence(
     return np.isfinite(arr) & (arr > 0)
 
 
-def survivorship_report(codes: list, dates: list, presence_matrix_or_close) -> dict:
+def survivorship_report(codes: list, dates: list, presence_matrix_or_close: pd.DataFrame | np.ndarray) -> dict:
     """code×date 패널의 생존편향 스멜을 리포트(판정 없음).
 
     Args:
@@ -81,6 +92,9 @@ def survivorship_report(codes: list, dates: list, presence_matrix_or_close) -> d
           - ``frac_last_seen_at_end`` — last-seen 이 마지막 날짜인 종목 비율.
           - ``first_seen_idx`` / ``last_seen_idx`` — 종목별 first/last-seen 날짜 인덱스
             요약 ``{"min","median","max"}`` (분포 확인용; 부재 종목은 제외).
+
+    Raises:
+        ValueError: ndarray 패널의 shape 가 ``(len(codes), len(dates))`` 와 다를 때.
     """
     codes = list(codes)
     dates = list(dates)
@@ -105,6 +119,14 @@ def survivorship_report(codes: list, dates: list, presence_matrix_or_close) -> d
     n_disappear = int(disappeared.sum())
 
     def _summ(v: np.ndarray) -> dict:
+        """존재했던 종목만의 인덱스 요약.
+
+        Args:
+            v: 종목별 first/last-seen 인덱스(부재 = -1).
+
+        Returns:
+            ``{"min", "median", "max"}`` — 존재 종목이 없으면 전부 ``None``.
+        """
         v = v[ever]
         if v.size == 0:
             return {"min": None, "median": None, "max": None}
@@ -130,7 +152,7 @@ def survivorship_report(codes: list, dates: list, presence_matrix_or_close) -> d
 def assert_point_in_time(
     codes: list,
     dates: list,
-    presence_matrix_or_close,
+    presence_matrix_or_close: pd.DataFrame | np.ndarray,
     *,
     min_disappear_frac: float = 0.01,
     min_span_dates: int = 250,
@@ -148,6 +170,10 @@ def assert_point_in_time(
     그래서 이 게이트는 *부재*(자취를 감춤)만 확인하지 폐지수익 정합성은 확인 못 한다.
 
     Args:
+        codes: 종목코드 시퀀스(행 라벨).
+        dates: 정렬된 날짜 시퀀스(열 라벨, 오름차순 가정).
+        presence_matrix_or_close: (codes × dates) 존재행렬 또는 종가 패널
+            (:func:`survivorship_report` 와 같다).
         min_disappear_frac: 다년 구간에서 최소 이 비율만큼은 사라져야 통과.
             (기본 1% — 정상 시장에서 다년간 상폐·거래정지가 최소 이 정도는 난다.)
         min_span_dates: 이 날짜 수 미만이면 검사 건너뜀(구간이 짧아 스멜 주장 불가).
@@ -157,6 +183,7 @@ def assert_point_in_time(
 
     Raises:
         AssertionError: 다년 구간인데 ``frac_disappear_before_end`` 가 문턱 미만.
+        ValueError: ndarray 패널의 shape 가 ``(len(codes), len(dates))`` 와 다를 때.
     """
     rep = survivorship_report(codes, dates, presence_matrix_or_close)
     if rep["n_dates"] < min_span_dates:

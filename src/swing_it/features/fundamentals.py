@@ -43,7 +43,16 @@ def available_date(period_end: pd.Timestamp | str, *, is_annual: bool) -> pd.Tim
 
 
 def _asof_yoy(ea: pd.DataFrame, dates: pd.Series, value_col: str) -> pd.DataFrame:
-    """code 별 backward as-of 조인 — (code, date, yoy, age_days) 롱 프레임."""
+    """code 별 backward as-of 조인 — (code, date, yoy, age_days) 롱 프레임.
+
+    Args:
+        ea: ``code``·``_avail``(datetime)·``value_col`` 열을 가진, ``_avail`` 순으로 정렬된 실적 행.
+        dates: 패널 날짜(datetime, 정렬).
+        value_col: as-of 로 붙일 값 열.
+
+    Returns:
+        ``code``·``date``·``yoy``·``age_days`` 롱 프레임. ``ea`` 가 비면 열만 있는 빈 프레임.
+    """
     frames: list[pd.DataFrame] = []
     right_template = pd.DataFrame({"date": dates})
     for code, g in ea.groupby("code", sort=False):
@@ -118,6 +127,7 @@ def earnings_yoy_panel(
         cols.append(tie_col)
 
     def by_avail(frame: pd.DataFrame) -> pd.DataFrame:
+        """``_avail`` 순 정렬. ``tie_col`` 이 있으면 같은 날은 그 열 오름차순(안정 정렬)."""
         if tie_col is None:
             return frame.sort_values("_avail")
         return frame.sort_values(["_avail", tie_col], kind="stable")
@@ -243,6 +253,9 @@ def blend_rank(panels: list[pd.DataFrame], weights: list[float], *, value_cols: 
     Returns:
         Long ``code``/``date``/``signal`` DataFrame of the weighted rank blend,
         over the union of (code, date) present in any panel.
+
+    Raises:
+        AssertionError: If ``panels`` is empty.
     """
     merged: pd.DataFrame | None = None
     for i, (panel, col) in enumerate(zip(panels, value_cols)):
@@ -299,6 +312,13 @@ def _yoy_vec(cur: pd.Series, prior: pd.Series) -> pd.Series:
     Private by name but imported by the research gate runners (pead_gate,
     pead_concentrated_gate, pead_refinement, prop_feasibility) — treat it as part
     of this module's surface, not an internal detail free to delete.
+
+    Args:
+        cur: Current-period values.
+        prior: Same-period-last-year values, aligned with ``cur``.
+
+    Returns:
+        YoY growth Series aligned with the inputs.
     """
     p = prior.where(prior.notna() & (prior != 0))
     return (cur - p) / p.abs()

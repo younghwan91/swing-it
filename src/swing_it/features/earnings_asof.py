@@ -19,13 +19,16 @@ max(avail_date, 정기보고서 첫 접수일)의 **다음 거래일**이다. ``
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 
 from swing_it.features.fundamentals import _yoy_vec, earnings_yoy_panel
 from swing_it.storage import read_earnings, read_periodic_filings
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
 
 #: 정기보고서 접수일이 있어야 하는 첫 분기 — 새 연구 기본(절단 동일성, 모듈 설명).
 PERIODIC_REQUIRED_FROM = "2018Q4"
@@ -34,9 +37,9 @@ REPRODUCE_B = {"tie_col": None, "periodic_required_from": "2019Q1", "knowledge_n
 YOY_COLS = ("code", "period", "avail_date", "knowledge_date", "netinc", "netinc_prior")
 
 
-def yoy_strict_wide(ea: pd.DataFrame, per: pd.DataFrame, codes, dates, end: str, *,
+def yoy_strict_wide(ea: pd.DataFrame, per: pd.DataFrame, codes: Iterable[Any], dates: Sequence[Any], end: str, *,
                     tie_col: "str | None" = "period", periodic_required_from: str = PERIODIC_REQUIRED_FROM,
-                    knowledge_next_day: bool = True, max_age_days: "int | None" = None) -> tuple[np.ndarray, dict]:
+                    knowledge_next_day: bool = True, max_age_days: "int | None" = None) -> tuple[np.ndarray, dict[str, int]]:
     """분기 순이익 YoY 패널(code × date).
 
     Args:
@@ -52,6 +55,10 @@ def yoy_strict_wide(ea: pd.DataFrame, per: pd.DataFrame, codes, dates, end: str,
     Returns:
         ``(패널, 보고)``. 그날 알 수 없는 칸은 NaN 이다. 보고의 ``dropped_2019Q1plus_no_periodic_le_end`` 는 재현 대조 때문에 이름을 유지했다 —
         실제로는 ``periodic_required_from`` 이후 분기를 센다.
+
+    Raises:
+        ValueError: ``ea`` 나 ``dates`` 가 비었거나, ``dates`` 가 중복 없는 단조 증가가 아닐 때.
+        AssertionError: ``ea``·``per`` 에 ``end`` 를 넘는 날짜가 있을 때.
     """
     if len(ea) == 0:
         raise ValueError("실적이 비었다 — 빈 응답을 성공으로 넘기지 않는다")
@@ -98,7 +105,23 @@ def yoy_strict_wide(ea: pd.DataFrame, per: pd.DataFrame, codes, dates, end: str,
     return wide.to_numpy(dtype=np.float64), info
 
 
-def load_yoy_strict(con: Any, codes, dates, end: str, **kw: Any) -> tuple[np.ndarray, dict]:
-    """정문으로 읽어 :func:`yoy_strict_wide` 를 부른다. ``end`` 뒤 행은 메모리에 올리지 않는다. 인자는 그 함수와 같다."""
+def load_yoy_strict(con: Any, codes: Iterable[Any], dates: Sequence[Any], end: str,
+                    **kw: Any) -> tuple[np.ndarray, dict[str, int]]:
+    """정문으로 읽어 :func:`yoy_strict_wide` 를 부른다. ``end`` 뒤 행은 메모리에 올리지 않는다. 인자는 그 함수와 같다.
+
+    Args:
+        con: kr_quant DB 연결(읽기 전용).
+        codes: 패널 행 좌표(종목 코드).
+        dates: 패널 열 좌표(단조 증가 거래일).
+        end: 읽기·사용 상한 날짜.
+        **kw: :func:`yoy_strict_wide` 의 키워드 인자(``tie_col`` 등, 재현은 :data:`REPRODUCE_B`).
+
+    Returns:
+        :func:`yoy_strict_wide` 의 ``(패널, 보고)``.
+
+    Raises:
+        ValueError: :func:`yoy_strict_wide` 가 내는 입력 오류를 그대로 넘긴다.
+        AssertionError: :func:`yoy_strict_wide` 의 ``end`` 상한 검사를 그대로 넘긴다.
+    """
     ea = read_earnings(con, all_versions=True, until=end, cols=YOY_COLS)
     return yoy_strict_wide(ea, read_periodic_filings(con, end), codes, dates, end, **kw)

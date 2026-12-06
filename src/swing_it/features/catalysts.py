@@ -41,6 +41,13 @@ _CORRECTION_PREFIX = "[기재정정]"
 
 
 def dart_db_paths() -> list[str]:
+    """읽을 DART 사본 sqlite 경로 목록.
+
+    ``SWING_DART_DBS`` 환경변수(os.pathsep 구분)가 있으면 그것을, 없으면 :data:`DEFAULT_DART_DBS` 를 쓴다.
+
+    Returns:
+        빈 문자열을 뺀 경로 목록. 파일이 실제로 있는지는 보지 않는다.
+    """
     env = os.environ.get("SWING_DART_DBS")
     return [p for p in (env.split(os.pathsep) if env else DEFAULT_DART_DBS) if p]
 
@@ -51,6 +58,14 @@ def read_dart(paths: "list[str] | None" = None, *, start: "str | None" = None,
 
     반환 열: ``rcept_no``·``rcept_dt``(Timestamp)·``code``·``report_nm``·``material_type``·``is_correction``.
     ``start``/``end`` 는 ``YYYY-MM-DD`` (포함).
+
+    Args:
+        paths: 읽을 sqlite 경로들. ``None``·빈 목록이면 :func:`dart_db_paths`.
+        start: 접수일 하한(``YYYY-MM-DD``, 포함). ``None`` 은 제한 없음.
+        end: 접수일 상한(``YYYY-MM-DD``, 포함). ``None`` 은 제한 없음.
+
+    Returns:
+        위 열을 가진 DataFrame(``rcept_dt``·``code`` 순 정렬). 읽은 파일이 없으면 열만 있는 빈 프레임.
     """
     frames = []
     for path in paths or dart_db_paths():
@@ -75,7 +90,14 @@ def read_dart(paths: "list[str] | None" = None, *, start: "str | None" = None,
 
 
 def classify_catalyst(report_nm: "str | None") -> "str | None":
-    """보고서 이름 → 촉매 가족(호재만). 정정 공시·해당 없음은 ``None``."""
+    """보고서 이름 → 촉매 가족(호재만). 정정 공시·해당 없음은 ``None``.
+
+    Args:
+        report_nm: DART 보고서 이름. ``None``·빈 문자열이면 ``None``.
+
+    Returns:
+        :data:`CATALYST_RULES` 의 가족 이름(처음 맞는 것), 없으면 ``None``.
+    """
     if not report_nm or report_nm.startswith(_CORRECTION_PREFIX):
         return None
     for family, (include, exclude) in CATALYST_RULES.items():
@@ -85,7 +107,14 @@ def classify_catalyst(report_nm: "str | None") -> "str | None":
 
 
 def catalyst_events(dart: pd.DataFrame) -> pd.DataFrame:
-    """DART 접수 목록 → 호재 사건 ``code``·``rcept_dt``·``family``·``report_nm`` (정정 제외)."""
+    """DART 접수 목록 → 호재 사건 ``code``·``rcept_dt``·``family``·``report_nm`` (정정 제외).
+
+    Args:
+        dart: :func:`read_dart` 결과(``code``·``rcept_dt``·``report_nm``·``is_correction`` 열).
+
+    Returns:
+        호재로 분류된 행만 담은 DataFrame. 입력이 비면 열만 있는 빈 프레임.
+    """
     if dart.empty:
         return pd.DataFrame(columns=["code", "rcept_dt", "family", "report_nm"])
     fam = dart["report_nm"].map(classify_catalyst)
@@ -99,6 +128,13 @@ def align_to_trading_days(events: pd.DataFrame, trading_days: "pd.DatetimeIndex"
     """``event_day`` = 접수일 **이후(같은 날 포함) 첫 거래일**. 거래일 밖(마지막 거래일 뒤)은 버린다.
 
     같은 종목·같은 사건일에 여러 공시가 있으면 한 행으로 합친다(``family`` 는 정렬된 가족명들을 ``+`` 로).
+
+    Args:
+        events: :func:`catalyst_events` 결과(``code``·``rcept_dt``·``family`` 열).
+        trading_days: 거래일. 정렬되지 않아도 된다(안에서 정렬한다).
+
+    Returns:
+        ``code``·``event_day``·``family``·``n_filings`` DataFrame. 사건이나 거래일이 없으면 열만 있는 빈 프레임.
     """
     days = pd.DatetimeIndex(sorted(trading_days))
     if events.empty or len(days) == 0:

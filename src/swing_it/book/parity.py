@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import pandas as pd
 from krx_quant_core.backtest.crosssectional import _trailing_adv, staggered_tranche_backtest
@@ -17,8 +19,20 @@ from swing_it.features.universe import m0_mask, rank_band_eligible
 PARITY_TOL = 1e-10
 
 
-def parity_signal(sig: np.ndarray, adv: np.ndarray, grid: list[int], in_u_of, *, adv_floor: float = DEFAULT_SPEC.adv_floor) -> np.ndarray:
-    """격자일 t_k 의 M0 안에서만 유한한 신호 패널(core 에 넘긴다)."""
+def parity_signal(sig: np.ndarray, adv: np.ndarray, grid: list[int], in_u_of: Callable[[int], np.ndarray], *,
+                  adv_floor: float = DEFAULT_SPEC.adv_floor) -> np.ndarray:
+    """격자일 t_k 의 M0 안에서만 유한한 신호 패널(core 에 넘긴다).
+
+    Args:
+        sig: 진짜 신호 패널 ``code × date``.
+        adv: 평균 거래대금 패널(백만원).
+        grid: 격자일 열 번호.
+        in_u_of: 격자일 t → U_t 불리언.
+        adv_floor: 거래대금 하한(백만원).
+
+    Returns:
+        ``sig`` 모양, 격자일의 M0 칸만 값이 있고 나머지는 NaN 인 패널.
+    """
     out = np.full_like(sig, np.nan)
     for t in grid:
         m = m0_mask(t, sig, adv, in_u_of(t), adv_floor=adv_floor)
@@ -30,6 +44,14 @@ def parity_book(ctx: Ctx, lag: int = 0, spec: BookSpec = DEFAULT_SPEC) -> pd.Dat
     """패리티 모드: 지연 ``lag``·무비용·강제 매도 끔·현금 없음, 트랜치는 결성일 목록, 스텝마다 수익 유한 종목 nanmean.
 
     ``lag=0`` 이 core ``staggered_tranche_backtest(..., start_index=t_0, min_names=20, delisting_exit=True)`` 와 같아야 한다.
+
+    Args:
+        ctx: 패널 묶음.
+        lag: 체결 지연(거래일).
+        spec: 북 규칙.
+
+    Returns:
+        스텝마다 ``t``·``date``·``book``·``bench``·``n_universe`` 열을 가진 표.
     """
     C, Cff = ctx.C, ctx.Cff
     nD = C.shape[1]
@@ -63,7 +85,15 @@ def parity_book(ctx: Ctx, lag: int = 0, spec: BookSpec = DEFAULT_SPEC) -> pd.Dat
 
 
 def core_parity(ctx: Ctx, spec: BookSpec = DEFAULT_SPEC) -> pd.DataFrame:
-    """core ``staggered_tranche_backtest`` 를 같은 규칙으로(신호는 격자일 M0 안에서만 유한)."""
+    """core ``staggered_tranche_backtest`` 를 같은 규칙으로(신호는 격자일 M0 안에서만 유한).
+
+    Args:
+        ctx: 패널 묶음.
+        spec: 북 규칙.
+
+    Returns:
+        ``t``·``book``·``bench``·``n_universe`` 열의 core 스텝 표.
+    """
     sp = parity_signal(ctx.sig, ctx.adv, ctx.grid, ctx.in_u, adv_floor=spec.adv_floor)
     tv_m = ctx.tv_won / 1e6
     per, _ = staggered_tranche_backtest(
@@ -74,7 +104,16 @@ def core_parity(ctx: Ctx, spec: BookSpec = DEFAULT_SPEC) -> pd.DataFrame:
 
 
 def parity_check(ctx: Ctx, core_adv_matches: bool | None = None, spec: BookSpec = DEFAULT_SPEC) -> dict:
-    """하네스 패리티 대 core. 반환은 차이·개수뿐(성과 숫자 없음)."""
+    """하네스 패리티 대 core. 반환은 차이·개수뿐(성과 숫자 없음).
+
+    Args:
+        ctx: 패널 묶음.
+        core_adv_matches: ADV 바이트 대조 결과. 주면 ``pass`` 에 넣는다.
+        spec: 북 규칙.
+
+    Returns:
+        스텝 수·최대 절대 차이·NaN 불일치 수·``pass`` 등을 담은 사전.
+    """
     h = parity_book(ctx, 0, spec)
     c = core_parity(ctx, spec)
     same_t = h["t"].tolist() == c["t"].tolist()
@@ -102,6 +141,13 @@ def full_parity(ctx: Ctx, spec: BookSpec = DEFAULT_SPEC) -> dict:
 
     패리티는 **마스크·트랜치 선택·폐지 산술만** 검증한다(``parity_book`` 은 core 함수의 이식이다). 엔진(``simulate``·``o_target``·비용·널)은
     :func:`~swing_it.book.accounting.check_invariants` 와 재계산으로 검증한다.
+
+    Args:
+        ctx: 패널 묶음.
+        spec: 북 규칙.
+
+    Returns:
+        :func:`parity_check` 결과에 ``adv_bytes_same``·``eligible_same_all_grid`` 를 더하고 ``pass`` 를 다시 낸 사전.
     """
     tv_m = ctx.tv_won / 1e6
     adv_core = _trailing_adv(tv_m, tv_m.shape[1], 20, ctx.C)

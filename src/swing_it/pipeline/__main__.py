@@ -13,6 +13,12 @@ from swing_it.pipeline.stages import Stage
 
 
 def _print_status(study: str, root: "Path | None") -> None:
+    """한 연구의 단계별 상태 표를 표준 출력에 찍는다.
+
+    Args:
+        study: 연구 이름(원장 폴더 이름).
+        root: 레포 루트. ``None`` 이면 이 패키지가 든 레포.
+    """
     states = gate.study_states(study, root=root)
     print(f"{study}  ({gate.ledger_path(study, root=root).relative_to(gate._root(root))})")
     for st in states:
@@ -25,6 +31,14 @@ def _print_status(study: str, root: "Path | None") -> None:
 
 
 def _status(args: argparse.Namespace) -> int:
+    """``status`` 하위 명령. 연구를 주지 않으면 원장이 있는 연구를 모두 찍는다.
+
+    Args:
+        args: ``study``·``root`` 를 가진 파싱된 인자.
+
+    Returns:
+        종료 코드 0.
+    """
     studies = [args.study] if args.study else gate.list_studies(root=args.root)
     if not studies:
         print("원장이 없다.")
@@ -36,7 +50,16 @@ def _status(args: argparse.Namespace) -> int:
 
 
 def _refuse_other_repo(args: argparse.Namespace) -> None:
-    """지금 폴더가 다른 레포면 거부한다. 편집 설치는 다른 워크트리의 원장에 조용히 적는다."""
+    """지금 폴더가 다른 레포면 거부한다. 편집 설치는 다른 워크트리의 원장에 조용히 적는다.
+
+    ``--root`` 를 명시했거나 git 을 부를 수 없으면 검사하지 않는다.
+
+    Args:
+        args: ``root`` 를 가진 파싱된 인자.
+
+    Raises:
+        RecordRejected: 지금 폴더의 git 최상위와 원장이 적힐 레포가 다를 때.
+    """
     if args.root is not None:
         return
     root = gate._root(None).resolve()
@@ -51,6 +74,18 @@ def _refuse_other_repo(args: argparse.Namespace) -> None:
 
 
 def _record(args: argparse.Namespace) -> int:
+    """``record`` 하위 명령. 단계 사건 한 줄을 원장에 덧붙이고 결과를 찍는다.
+
+    Args:
+        args: ``study``·``stage``·``status`` 와 증거·검증·승인 옵션을 가진 파싱된 인자.
+
+    Returns:
+        종료 코드 0.
+
+    Raises:
+        RecordRejected: 다른 레포에서 불렀거나 ``gate.record_stage`` 가 기록을 거부할 때(``main`` 이 받아 1 을 돌려준다).
+        StageGateError: ``gate.record_stage`` 가 올리는 그 밖의 게이트 오류.
+    """
     _refuse_other_repo(args)
     approval = None
     if args.approval_date is not None or args.approval_quote is not None:
@@ -69,6 +104,14 @@ def _record(args: argparse.Namespace) -> int:
 
 
 def _verify(args: argparse.Namespace) -> int:
+    """``verify`` 하위 명령. 체인·행 규칙·증거 해시를 다시 검사해 문제를 찍는다.
+
+    Args:
+        args: ``study``·``root`` 를 가진 파싱된 인자.
+
+    Returns:
+        문제가 없으면 0, 있으면 1.
+    """
     problems = gate.verify(args.study, root=args.root)
     for p in problems:
         print(p)
@@ -80,6 +123,16 @@ def _verify(args: argparse.Namespace) -> int:
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    """``python -m swing_it.pipeline`` 진입점.
+
+    게이트 오류(``StageGateError``)는 표준 오류에 찍고 1 을 돌려준다.
+
+    Args:
+        argv: 명령행 인자. ``None`` 이면 ``sys.argv[1:]``.
+
+    Returns:
+        종료 코드(0 정상, 1 문제·거부).
+    """
     ap = argparse.ArgumentParser(prog="python -m swing_it.pipeline", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     common = argparse.ArgumentParser(add_help=False)

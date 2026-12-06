@@ -26,6 +26,7 @@ import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from swing_it.news.prompt import (
     _MAX_OUTPUT_TOKENS,
@@ -45,6 +46,19 @@ class JudgeCollision(RuntimeError):
 
 @dataclass(frozen=True)
 class JudgeSpec:
+    """judge 하나의 정의 — 모델·system 프롬프트·user 템플릿·파라미터 한 벌(``judges`` 행).
+
+    Attributes:
+        judge: judge 이름(원장 키). 정의가 한 글자라도 다르면 새 이름.
+        model: 모델 id.
+        system_prompt: system 프롬프트 평문.
+        user_template: user 템플릿.
+        params: 요청 파라미터(``max_tokens``·``thinking`` …). 해시에서 빠진다.
+        output_schema: 출력 스키마 이름(예 ``v2``).
+        owner_repo: 이 judge 의 행을 쓰는 레포.
+        description: 사람용 설명(이전 이력 등). 정의 충돌 판정에는 쓰지 않는다.
+    """
+
     judge: str
     model: str
     system_prompt: str
@@ -56,14 +70,27 @@ class JudgeSpec:
 
     @property
     def system_sha256(self) -> str:
+        """system 프롬프트의 sha256 hex(``judges.system_sha256``)."""
         return hashlib.sha256(self.system_prompt.encode()).hexdigest()
 
     def identity(self) -> tuple:
-        """이름 충돌 판정에 쓰는 정의 — description·owner 는 빼고."""
+        """이름 충돌 판정에 쓰는 정의 — description·owner 는 빼고.
+
+        Returns:
+            (model, system sha256, user 템플릿, 정규화한 params JSON).
+        """
         return (self.model, self.system_sha256, self.user_template, _canon(self.params))
 
 
 def _canon(params: dict) -> str:
+    """params 를 비교 가능한 정규 JSON(키 정렬, 공백 없음)으로.
+
+    Args:
+        params: 요청 파라미터.
+
+    Returns:
+        정규화한 JSON 문자열.
+    """
     return json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -111,7 +138,19 @@ KNOWN_JUDGES = {s.judge: s for s in (V2R3_HAIKU55, V2_HAIKU55)}
 
 
 def spec_for_request(model: str, system: str, params: dict) -> JudgeSpec:
-    """요청 정의(모델·평문 system·파라미터) → 등록된 judge. 없으면 새 이름을 정해 등록하라고 실패한다."""
+    """요청 정의(모델·평문 system·파라미터) → 등록된 judge. 없으면 새 이름을 정해 등록하라고 실패한다.
+
+    Args:
+        model: 모델 id.
+        system: system 프롬프트 평문.
+        params: 요청 파라미터.
+
+    Returns:
+        :data:`KNOWN_JUDGES` 중 정의가 같은 것.
+
+    Raises:
+        JudgeCollision: 맞는 judge 가 없을 때.
+    """
     want = (model, hashlib.sha256(system.encode()).hexdigest(), _USER_TEMPLATE, _canon(params))
     for spec in KNOWN_JUDGES.values():
         if spec.identity() == want:
@@ -125,10 +164,20 @@ def spec_for_request(model: str, system: str, params: dict) -> JudgeSpec:
 # --- DB ----------------------------------------------------------------------------------
 
 
-def register_judge(con, spec: JudgeSpec) -> bool:
+def register_judge(con: Any, spec: JudgeSpec) -> bool:
     """없으면 등록(True), 같은 정의로 있으면 그대로(False), 다른 정의로 있으면 :class:`JudgeCollision`.
 
     보관된 judge(:data:`ARCHIVED_JUDGES`)는 DB 를 묻기 전에 거절한다 — legacy 로 옮긴 이름을 되살리지 않는다.
+
+    Args:
+        con: DB 연결(등록하면 commit 한다).
+        spec: 등록할 judge 정의.
+
+    Returns:
+        새로 등록했으면 True, 같은 정의로 이미 있으면 False.
+
+    Raises:
+        JudgeCollision: 보관된 이름이거나, 같은 이름이 다른 정의로 있을 때.
     """
     if spec.judge in ARCHIVED_JUDGES:
         raise JudgeCollision(f"judge {spec.judge!r} 는 보관됐다(legacy 스키마) — 다시 등록하지 않는다")
@@ -171,6 +220,12 @@ def dedupe_rows(rows: Iterable[dict]) -> list[dict]:
     """같은 (기사, 종목, judge) 가 한 번에 두 번 오면 한 줄로 — 성공이 실패를 이기고, 같은 종류면 나중 것.
 
     (한 INSERT ... ON CONFLICT DO UPDATE 문은 같은 행을 두 번 건드릴 수 없다.)
+
+    Args:
+        rows: :data:`_COLS` 키의 dict 들.
+
+    Returns:
+        (article_id, code, judge) 당 한 줄(처음 나온 순서).
     """
     out: dict[tuple, dict] = {}
     for r in rows:
@@ -181,11 +236,23 @@ def dedupe_rows(rows: Iterable[dict]) -> list[dict]:
     return list(out.values())
 
 
-def write_judgments(con, rows: Iterable[dict], page_size: int = 2000) -> dict[str, int]:
+def write_judgments(con: Any, rows: Iterable[dict], page_size: int = 2000) -> dict[str, int]:
     """원장에 upsert. -> {"inserted", "updated", "unchanged"} (unchanged = 이미 성공 행이라 건드리지 않음).
 
     ``rows``: :data:`_COLS` 키의 dict. ``output`` 은 dict(JSONB) 또는 None, ``error`` 는 str 또는 None —
     정확히 하나만 None. 실패하면 롤백하고 예외를 그대로 올린다(파일만 성공한 척하지 않는다).
+
+    Args:
+        con: Postgres 연결(psycopg2).
+        rows: 쓸 행들(:func:`judgment_row`). 같은 키는 :func:`dedupe_rows` 로 먼저 합친다.
+        page_size: ``execute_values`` 한 번에 보내는 행 수.
+
+    Returns:
+        ``{"inserted": n, "updated": n, "unchanged": n}``.
+
+    Raises:
+        ValueError: 어떤 행이 output/error 를 둘 다 갖거나 둘 다 없을 때(DB 에 닿기 전).
+        Exception: DB 쓰기 중 오류 — 롤백한 뒤 그대로 올린다.
     """
     from psycopg2.extras import Json, execute_values  # noqa: PLC0415 — pg 경로에서만
 
@@ -214,15 +281,30 @@ def write_judgments(con, rows: Iterable[dict], page_size: int = 2000) -> dict[st
     return counts
 
 
-def key_map(con) -> dict[str, str]:
-    """쌍 키의 uuid → news_articles.id (``news_company_feed`` 에 있는 기사 전부, 약 142만)."""
+def key_map(con: Any) -> dict[str, str]:
+    """쌍 키의 uuid → news_articles.id (``news_company_feed`` 에 있는 기사 전부, 약 142만).
+
+    Args:
+        con: DB 연결.
+
+    Returns:
+        ``{pair_key_article(id): id}``.
+    """
     cur = con.cursor()
     cur.execute("SELECT DISTINCT article_id FROM news_company_feed")
     return {pair_key_article(aid): aid for (aid,) in cur.fetchall()}
 
 
 def resolve_keys(keys: Iterable[str], kmap: dict[str, str]) -> tuple[dict[str, tuple[str, str]], list[str]]:
-    """``uuid|code`` 키들 → ({key: (article_id, code)}, 못 푼 키 목록). 추측하지 않는다."""
+    """``uuid|code`` 키들 → ({key: (article_id, code)}, 못 푼 키 목록). 추측하지 않는다.
+
+    Args:
+        keys: 쌍 키들.
+        kmap: :func:`key_map` 결과.
+
+    Returns:
+        (푼 키 → (article_id, code), 못 푼 키 목록 — uuid 가 사전에 없거나 code 가 비었다).
+    """
     found: dict[str, tuple[str, str]] = {}
     missing: list[str] = []
     for key in keys:
@@ -235,10 +317,20 @@ def resolve_keys(keys: Iterable[str], kmap: dict[str, str]) -> tuple[dict[str, t
     return found, missing
 
 
-def read_judgments(con, judge: str, keys: Iterable[str] | None = None, *, include_errors: bool = False) -> dict[str, dict]:
+def read_judgments(con: Any, judge: str, keys: Iterable[str] | None = None, *, include_errors: bool = False) -> dict[str, dict]:
     """judge 의 판정 → {쌍 키 ``uuid|code``: 행}. 행 = output·error·input_hash·judged_at·judged_at_exact·batch_id.
 
     기본은 성공 행만. ``keys`` 를 주면 그 키만(없는 키는 결과에 없다).
+
+    Args:
+        con: DB 연결.
+        judge: judge 이름.
+        keys: 이 쌍 키만 돌려준다. None 이면 전부.
+        include_errors: 실패 행(output NULL)도 넣는다.
+
+    Returns:
+        쌍 키 → ``{"article_id", "code", "input_hash", "output", "error", "judged_at", "judged_at_exact",
+        "batch_id"}`` (``output`` 은 dict 로 푼다).
     """
     cur = con.cursor()
     cur.execute(
@@ -261,10 +353,27 @@ def read_judgments(con, judge: str, keys: Iterable[str] | None = None, *, includ
 def judgment_row(article_id: str, code: str, judge: str, input_hash: str, *, output: dict | None = None,
                  error: str | None = None, judged_at: dt.datetime, judged_at_exact: bool,
                  batch_id: str | None = None, usage: dict | None = None) -> dict:
-    """:func:`write_judgments` 한 줄. ``usage`` 는 API usage 그대로(input/cache_creation/cache_read/output)."""
+    """:func:`write_judgments` 한 줄. ``usage`` 는 API usage 그대로(input/cache_creation/cache_read/output).
+
+    Args:
+        article_id: ``news_articles.id``.
+        code: 종목 코드.
+        judge: judge 이름.
+        input_hash: 판정 입력 해시.
+        output: 성공 판정(JSONB). 실패면 None.
+        error: 실패 사유. 성공이면 None.
+        judged_at: 판정 시각.
+        judged_at_exact: ``judged_at`` 이 정확한 결과 시각이면 True(배치 제출 시각 대용이면 False).
+        batch_id: Batch API id.
+        usage: API ``usage`` dict.
+
+    Returns:
+        :data:`_COLS` 키의 dict(토큰 수는 없으면 None).
+    """
     u = usage or {}
 
     def tok(k: str) -> int | None:
+        """``usage[k]`` 를 int 로, 없으면 None."""
         return int(u[k]) if u.get(k) is not None else None
 
     return {
@@ -276,8 +385,15 @@ def judgment_row(article_id: str, code: str, judge: str, input_hash: str, *, out
     }
 
 
-def connect_db():
-    """``KR_QUANT_DB`` (없으면 ``.env``) 로 Postgres 연결. sqlite 폴백 없음 — 원장은 운영 DB 에만 있다."""
+def connect_db() -> Any:
+    """``KR_QUANT_DB`` (없으면 ``.env``) 로 Postgres 연결. sqlite 폴백 없음 — 원장은 운영 DB 에만 있다.
+
+    Returns:
+        :func:`swing_it.storage.connect` 의 Postgres 연결.
+
+    Raises:
+        RuntimeError: DSN 이 없거나 Postgres DSN 이 아닐 때.
+    """
     from swing_it.storage import connect, load_env_db  # noqa: PLC0415
 
     dsn = load_env_db()
@@ -295,9 +411,23 @@ class JudgmentLedger:
 
     ``entries``: ``{"key", "input_hash", "output" | "error", "batch_id", "judged_at", "judged_at_exact", "usage"}``.
     키를 하나라도 못 풀거나 DB 쓰기가 실패하면 예외 — 호출자는 그 배치를 처리 완료로 표시하지 않는다.
+
+    Attributes:
+        con: DB 연결.
+        spec: 쓰는 judge 정의(이 레포 소유).
     """
 
-    def __init__(self, con, spec: JudgeSpec, kmap: dict[str, str] | None = None) -> None:
+    def __init__(self, con: Any, spec: JudgeSpec, kmap: dict[str, str] | None = None) -> None:
+        """원장 창구를 만든다(DB 는 아직 묻지 않는다).
+
+        Args:
+            con: DB 연결.
+            spec: 쓸 judge 정의.
+            kmap: 미리 만든 :func:`key_map`. None 이면 처음 :meth:`record` 때 만든다.
+
+        Raises:
+            PermissionError: ``spec`` 이 이 레포(:data:`OWNER`) 소유가 아닐 때.
+        """
         if spec.owner_repo != OWNER:
             raise PermissionError(f"judge {spec.judge!r} 는 {spec.owner_repo} 소유 — swing-it 은 쓰지 않는다")
         self.con, self.spec = con, spec
@@ -305,6 +435,19 @@ class JudgmentLedger:
         self._registered = False
 
     def record(self, entries: list[dict]) -> dict[str, int]:
+        """배치 결과를 원장에 쓴다(judge 는 처음 쓸 때 등록).
+
+        Args:
+            entries: 클래스 설명의 ``entries`` 형식 dict 들.
+
+        Returns:
+            :func:`write_judgments` 의 집계. 빈 입력이면 전부 0.
+
+        Raises:
+            UnmappedKeys: 쌍 키를 하나라도 못 풀 때(아무것도 쓰지 않는다).
+            JudgeCollision: judge 등록이 충돌할 때.
+            ValueError: output/error 가 정확히 하나가 아닌 항목이 있을 때.
+        """
         if not entries:
             return {"inserted": 0, "updated": 0, "unchanged": 0}
         if self._kmap is None:
