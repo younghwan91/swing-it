@@ -31,7 +31,7 @@ from prop_gate import prop_gate, random_entry_control  # noqa: E402
 from swing_it.engine.panels import panel_pivot  # noqa: E402
 from swing_it.storage import (  # noqa: E402
     SHARES_RESIDUAL_OK, connect, db_default, market_cap_asof_bulk, read_prices,
-    read_supply_demand, shares_backfill_pending)
+    read_shares_outstanding, read_supply_demand, shares_backfill_pending)
 
 OUT_DIR = "research/logs/inst_flow_accel"
 
@@ -48,14 +48,71 @@ START_I = 80          # 워밍업(질량창 20 + LAG 20 + WIN 20 + 여유)
 MASS_LAG = 40         # v2: 질량을 두 유량 창보다 앞선 [t−59..t−40] 에서 잰다
 
 
-def load(db: str):
+def load(db: str, end: str | None = None):
+    """``end`` 는 가격·수급 상한(포함). ``None`` 이면 표 전체다(2026-08 판정들이 그렇게 돌았다).
+
+    as-of 시총(#20)은 2026-09-14 이후 날짜를 거부하므로 ``--mass cap`` 재실행은 ``end`` 를 준다
+    (``research/logs/inst_flow_accel/PREREG_ASOF_CAP_RERUN.md``).
+    """
     con = connect(db)
-    prices = read_prices(con, cols=("code", "date", "close", "trade_value"))
+    prices = read_prices(con, cols=("code", "date", "close", "trade_value"), end=end)
     prices["date"] = prices["date"].astype(str)
     # 기관만 읽는다 — individual 을 섞으면 폐지 종목이 NULL 로 빠진다(정문이 막는다).
-    sd = read_supply_demand(con, cols=("code", "date", "close", "institution"))
+    sd = read_supply_demand(con, cols=("code", "date", "close", "institution"), end=end)
     sd["date"] = sd["date"].astype(str)
     return con, prices, sd
+
+
+def legacy_market_cap(con, caps: pd.DataFrame, end: str | None) -> np.ndarray:
+    """옛 ``storage.market_cap_asof_bulk``(2a41543)의 의미 그대로 — 사전등록 비교 열 B 전용, 판정에 쓰지 않는다.
+
+    종가 = ``daily_bars.close``(키움 수정주가, 그날 정확 일치), 주식수 = ``date <= 그날`` 인 최신 행
+    (``knowledge_date`` 무시), 주식수 0 이하는 결측. 같은 DB 에서 분모 정정(#20)의 효과만 떼어 보려고 둔다
+    (``research/logs/inst_flow_accel/PREREG_ASOF_CAP_RERUN.md``).
+    """
+    bars = read_prices(con, cols=("code", "date", "close"), table="daily_bars", end=end)
+    bars["date"] = bars["date"].astype(str)
+    key = caps[["code", "date"]].astype(str).reset_index(drop=True)
+    key["_row"] = np.arange(len(key))
+    sh = read_shares_outstanding(con, sorted(key["code"].unique()))
+    if sh.empty:
+        return np.full(len(key), np.nan)
+    sh["_d"] = pd.to_datetime(sh["date"])
+    sh = sh.sort_values(["_d", "code"])
+    d = key.merge(bars, on=["code", "date"], how="left")
+    d["_d"] = pd.to_datetime(d["date"])
+    m = pd.merge_asof(d.sort_values(["_d", "code"]), sh[["code", "_d", "shares_outstanding"]],
+                      on="_d", by="code", direction="backward").sort_values("_row")
+    shares = m["shares_outstanding"].astype(float)
+    return (m["close"].astype(float) * shares.where(shares > 0)).to_numpy()
+
+
+def cap_map(con, codes, dates, rebal, cap_def: str = "asof", end: str | None = None) -> dict:
+    """리밸일 × 종목의 시가총액(억원). ``asof`` = 고친 ``market_cap_asof_bulk``(#20), ``legacy`` = 옛 정의(비교 열 B)."""
+    caps = pd.concat([pd.DataFrame({"code": codes, "date": dates[t]}) for t in rebal],
+                     ignore_index=True)
+    if cap_def == "asof":
+        caps["cap"] = market_cap_asof_bulk(con, caps).to_numpy() / 1e8        # 억원
+    elif cap_def == "legacy":
+        caps["cap"] = legacy_market_cap(con, caps, end) / 1e8
+    else:
+        raise ValueError(f"cap_def 는 asof·legacy 중 하나다: {cap_def!r}")
+    return {(r.code, r.date): r.cap for r in caps.itertuples()}
+
+
+def cap_coverage(capmap: dict, codes, dates, adv: pd.DataFrame, rebal) -> None:
+    """연도별 분모 커버리지 — ADV ≥ 50억인 리밸 칸 중 시총이 유한·양수인 비율(사전등록 VOID 조건, 보고만)."""
+    A = adv.to_numpy(float)
+    rows: dict[str, tuple[int, int]] = {}
+    for t in rebal:
+        elig = A[t] >= ADV_FLOOR
+        m = np.array([capmap.get((c, dates[t]), np.nan) for c in codes], float)
+        ok = np.isfinite(m) & (m > 0)
+        n, k = rows.get(str(dates[t])[:4], (0, 0))
+        rows[str(dates[t])[:4]] = (n + int(elig.sum()), k + int((ok & elig).sum()))
+    print("[분모 커버리지] 연도 | ADV≥50억 칸 | 시총 유한·양수")
+    for y, (n, k) in sorted(rows.items()):
+        print(f"  {y} | {n:6d} | " + (f"{k / n:.1%}" if n else "n/a"))
 
 
 def build(prices: pd.DataFrame, sd: pd.DataFrame):
@@ -74,8 +131,11 @@ def build(prices: pd.DataFrame, sd: pd.DataFrame):
 
 def trades(con, close, adv, flow, mass: str = "cap", *,
            win: int = PRE_WIN, lag: int = PRE_LAG, topq: float = PRE_TOPQ,
-           hold: int = PRE_HOLD, step: int = PRE_STEP):
+           hold: int = PRE_HOLD, step: int = PRE_STEP, capmap: dict | None = None):
     """``mass="cap"`` = 시가총액(v1), ``"adv"`` = 직전 평균 거래대금(v2).
+
+    ``capmap`` 은 :func:`cap_map` 결과다. 주면 그대로 쓴다(같은 hold·step 의 리밸 격자여야 한다).
+    안 주면 고친 as-of 정의로 여기서 만든다.
 
     v2 의 질량은 **두 유량 창보다 앞선** 구간에서 잰다. 분자와 분모를 같은 창에서
     재면 둘이 함께 움직여 신호가 뭉개지고, 물리적으로도 질량은 힘보다 먼저 정해져
@@ -91,12 +151,8 @@ def trades(con, close, adv, flow, mass: str = "cap", *,
     cs = np.vstack([np.zeros(F.shape[1]), np.nancumsum(np.nan_to_num(F), axis=0)])
 
     rebal = list(range(START_I, len(dates) - hold - 1, step))
-    capmap = {}
-    if mass == "cap":
-        caps = pd.concat([pd.DataFrame({"code": codes, "date": dates[t]}) for t in rebal],
-                         ignore_index=True)
-        caps["cap"] = market_cap_asof_bulk(con, caps).to_numpy() / 1e8        # 억원
-        capmap = {(r.code, r.date): r.cap for r in caps.itertuples()}
+    if mass == "cap" and capmap is None:
+        capmap = cap_map(con, codes, dates, rebal)
 
     ent_d, rets, sigs = [], [], []
     for t in rebal:
@@ -126,12 +182,16 @@ def trades(con, close, adv, flow, mass: str = "cap", *,
 
 
 def run(date_from: str | None = None, mass: str = "cap",
-        allow_partial_shares: bool = False):
+        allow_partial_shares: bool = False, end: str | None = None, cap_def: str = "asof"):
     """``date_from`` 을 주면 그 이후 진입만 남긴다 — 시총이 실제로 계산되는 구간으로
     좁혀 **기술 통계**를 보기 위한 것이다. 폴드·손안댄창이 무너지므로 **판정이 아니다.**
-    사전등록 신호는 한 글자도 바뀌지 않는다(분모를 갈아끼우면 사후 선택이 된다)."""
+    사전등록 신호는 한 글자도 바뀌지 않는다(분모를 갈아끼우면 사후 선택이 된다).
+
+    ``end`` 는 가격·수급 상한, ``cap_def`` 는 ``mass="cap"`` 의 분모 정의다(:func:`cap_map`).
+    ``cap_def`` 는 원장 config 에 넣지 않는다 — 같은 가설의 재실행이라 시행으로 세지 않는다
+    (``research/logs/inst_flow_accel/PREREG_ASOF_CAP_RERUN.md``)."""
     db = os.environ.get("KR_QUANT_DB") or db_default()
-    con, prices, sd = load(db)
+    con, prices, sd = load(db, end)
 
     # mass="cap" 은 시가총액이 분모다 — 백필이 도는 중이면 유니버스가 시대별로
     # 다르게 좁혀지고, 그 상태의 판정은 신호가 아니라 처리 진행률을 재게 된다.
@@ -147,7 +207,17 @@ def run(date_from: str | None = None, mass: str = "cap",
             return None, None
 
     close, adv, flow = build(prices, sd)
-    ent, ret, _sig = trades(con, close, adv, flow, mass=mass)
+    dates, codes = list(close.index), np.array(close.columns)
+    rebal = list(range(START_I, len(dates) - PRE_HOLD - 1, PRE_STEP))
+    if rebal:
+        print(f"[리밸 격자] {len(rebal)}회 · 진입 {dates[rebal[0] + 1]} ~ {dates[rebal[-1] + 1]} "
+              f"(end={end}, cap_def={cap_def if mass == 'cap' else '-'})")
+    capmap = None
+    if mass == "cap":
+        # 격자 칸은 hold·step 이 사전등록과 같아 리밸 격자가 같다 — 분모를 한 번만 만든다.
+        capmap = cap_map(con, codes, dates, rebal, cap_def=cap_def, end=end)
+        cap_coverage(capmap, codes, dates, adv, rebal)
+    ent, ret, _sig = trades(con, close, adv, flow, mass=mass, capmap=capmap)
     con.close()
     if date_from:
         keep = ent >= date_from
@@ -171,7 +241,7 @@ def run(date_from: str | None = None, mass: str = "cap",
                  step=PRE_STEP, adv_floor=ADV_FLOOR, mass=mass)
         con2 = connect(db)
         gent, gret, _ = trades(con2, close, adv, flow, mass=mass,
-                               win=gwin, topq=gtopq)
+                               win=gwin, topq=gtopq, capmap=capmap)
         con2.close()
         if date_from is not None:
             keep = gent >= date_from
@@ -218,5 +288,9 @@ if __name__ == "__main__":
                     help="질량: cap=시가총액(v1), adv=직전 평균 거래대금(v2)")
     ap.add_argument("--allow-partial-shares", action="store_true",
                     help="주식수 백필이 미완이어도 강행(판정용으로 쓰지 말 것)")
+    ap.add_argument("--end", default=None,
+                    help="가격·수급 상한(포함). cap 은 2026-09-14 이후를 거부한다 — 재실행 사전등록은 2026-08-27")
+    ap.add_argument("--cap-def", default="asof", choices=("asof", "legacy"),
+                    help="cap 분모: asof=원 종가×그때 알던 주식수(#20), legacy=옛 정의(비교 열 B 전용)")
     a = ap.parse_args()
-    run(a.date_from, a.mass, a.allow_partial_shares)
+    run(a.date_from, a.mass, a.allow_partial_shares, a.end, a.cap_def)

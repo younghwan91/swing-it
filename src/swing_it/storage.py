@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     import pandas as pd
 
 _PG_PREFIXES = ("postgresql://", "postgres://")
-#: daily_bars.date 를 문자열로 바꾼 모양 — market_cap_asof_bulk 의 정확 일치 조인 키.
+#: 날짜 열을 문자열로 바꾼 모양 — market_cap_asof[_bulk] 의 (code, date) 정확 일치 키.
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -1013,39 +1013,169 @@ def shares_backfill_pending(con: Any) -> int:
     return int(cur.fetchone()[0])
 
 
-def market_cap_asof(con: Any, code: str, date: str) -> int | float | None:
-    """Market cap for ``code`` on exactly ``date``: close * shares outstanding.
+SHARES_TABLE = "shares_outstanding_history"
 
-    ``close`` must exist for that exact date (no guessing). Shares outstanding
-    is looked up as the most recent row with ``date <= date`` — never a row
-    dated after the given date — to avoid lookahead bias (e.g. a stock split
-    recorded later must not be applied retroactively to an earlier market cap).
-    Returns ``None`` if either lookup is empty, or if shares outstanding is
-    non-positive (treated as missing — a listed name cannot have 0 shares).
+
+def _shares_have_knowledge_date(con: Any) -> bool:
+    """``shares_outstanding_history`` 에 ``knowledge_date`` 열이 있는가.
+
+    Postgres 표에는 있다(quant-airflow ``005_shares_source_knowledge.sql``). 로컬 sqlite 스키마(:data:`SCHEMA`)에는
+    없다 — 그때는 모든 행을 "기준일에 알았다"로 본다. :func:`swing_it.price_adjust.read_shares` 와 같은 확인이다.
+
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+
+    Returns:
+        열이 있으면 ``True``.
+    """
+    cur = con.cursor()
+    if _is_pg(con):
+        cur.execute("SELECT 1 FROM information_schema.columns "
+                    "WHERE table_name = %s AND column_name = 'knowledge_date'", (SHARES_TABLE,))
+        return cur.fetchone() is not None
+    cur.execute(f"PRAGMA table_info({SHARES_TABLE})")  # noqa: S608 — 모듈 상수
+    return any(r[1] == "knowledge_date" for r in cur.fetchall())
+
+
+def read_shares_outstanding(con: Any, codes: Sequence[str], *, knowledge_date: bool = False) -> pd.DataFrame:
+    """상장주식수 이력 정문 — ``codes`` 종목의 ``shares_outstanding_history`` 행 전부. as-of 는 부르는 쪽이 고른다.
+
+    예전 ``sw-pead`` 는 이 표를 ``code = ANY(%s)`` 로 직접 읽었다. Postgres 전용 문법이라 기본 sqlite 에서 가치 경로가
+    죽었다(감사 L4). 여기서는 ``IN (…)`` 자리표시자라 두 백엔드에서 같다. 주식수 0·음수 행도 그대로 준다 — 0 행을
+    걸러 내면 그보다 오래된 행이 조용히 대신 쓰여 :func:`market_cap_asof` 의 결측 규칙과 어긋난다.
+
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+        codes: 읽을 종목 코드. 비면 빈 프레임을 준다.
+        knowledge_date: ``knowledge_date`` 열도 준다. 표에 그 열이 없으면(로컬 sqlite) 값이 전부 ``None`` 이다.
+
+    Returns:
+        ``code``·``date``(문자열)·[``knowledge_date``(문자열 또는 ``None``)]·``shares_outstanding`` DataFrame.
+        주식수가 **마지막 열**이다 — :func:`swing_it.strategies.pead.market_cap_panel` 은 마지막 열을 주식수로 읽는다.
+    """
+    import pandas as pd
+
+    cols = ["code", "date", "shares_outstanding"]
+    if knowledge_date:
+        cols.insert(2, "knowledge_date")
+    wanted = [str(c) for c in codes]
+    if not wanted:
+        return pd.DataFrame({c: pd.Series([], dtype=object) for c in cols})
+    has_kd = knowledge_date and _shares_have_knowledge_date(con)
+    sel = ", ".join(cols) if has_kd else "code, date, shares_outstanding"
+    ph = "%s" if _is_pg(con) else "?"
+    df = pd.read_sql_query(  # noqa: S608 — 열·표는 모듈 상수, 코드는 자리표시자
+        f"SELECT {sel} FROM {SHARES_TABLE} WHERE code IN ({', '.join([ph] * len(wanted))})", con, params=wanted)
+    df["date"] = df["date"].astype(str)
+    if knowledge_date:
+        if not has_kd:
+            df["knowledge_date"] = None
+        # Postgres 는 date 객체, sqlite 는 문자열로 준다 — 문자열 하나로 맞춘다. NULL 은 None 으로 둔다.
+        df["knowledge_date"] = [None if v is None or pd.isna(v) else str(v) for v in df["knowledge_date"]]
+    return df[cols]
+
+
+def _read_raw_close(con: Any, codes: Sequence[str], days: Sequence[str]) -> pd.DataFrame:
+    """시총용 원 종가 — ``|supply_demand.close|`` 의 ``codes × days`` 정확 일치 행.
+
+    ``daily_bars`` 는 원 종가가 아니다. 내려받은 덩어리마다 기준이 다른 키움 수정주가라(``price_adjust`` 모듈 docstring)
+    분할·병합 종목의 과거 시총이 배수만큼 틀린다. 원 종가는 ``supply_demand.close``(확정치, 네이버 폐지 백필 포함)다.
+    키움은 등락 부호를 붙여 주므로 절댓값을 쓴다. 0·NULL 은 "미보고"라 뺀다.
+
+    Args:
+        con: 열린 연결(sqlite3 또는 psycopg2).
+        codes: 종목 코드(비어 있으면 안 된다).
+        days: ``YYYY-MM-DD`` 날짜(비어 있으면 안 된다).
+
+    Returns:
+        ``code``·``date``(문자열)·``close``(float) DataFrame. ``(code, date)`` 마다 많아야 한 행(표의 기본키).
+    """
+    import pandas as pd
+
+    ph = "%s" if _is_pg(con) else "?"
+    df = pd.read_sql_query(  # noqa: S608 — 표는 모듈 상수, 값은 자리표시자
+        f"SELECT code, date, abs(close) AS close FROM {SUPPLY_TABLE} "
+        f"WHERE code IN ({', '.join([ph] * len(codes))}) AND date IN ({', '.join([ph] * len(days))}) "
+        "AND close IS NOT NULL AND close <> 0",
+        con, params=[*codes, *days])
+    df["date"] = df["date"].astype(str)
+    df["close"] = df["close"].astype(float)
+    return df
+
+
+def _pick_shares_asof(shares: pd.DataFrame, days: Sequence[str]) -> pd.DataFrame:
+    """날마다 종목별로 그날 알 수 있던 최신 주식수 한 행 — :func:`market_cap_asof` 의 SQL 과 같은 규칙.
+
+    ``date <= 그날`` 이고 ``knowledge_date`` 가 비었거나 ``<= 그날`` 인 행 중 ``date`` 최신, 같은 날이면
+    ``knowledge_date`` 최신(NULL 은 맨 뒤). 고른 행의 주식수가 0 이하여도 더 오래된 행으로 바꾸지 않는다.
+
+    Args:
+        shares: :func:`read_shares_outstanding` (``knowledge_date=True``) 결과.
+        days: ``YYYY-MM-DD`` 날짜.
+
+    Returns:
+        ``code``·``date``(= 요청 날짜 문자열)·``shares_outstanding`` DataFrame. ``(code, date)`` 마다 한 행.
+    """
+    import pandas as pd
+
+    s = shares.assign(_d=pd.to_datetime(shares["date"]), _k=pd.to_datetime(shares["knowledge_date"]))
+    # 오름차순의 마지막 행 = date 최신, 같은 날이면 knowledge_date 최신. NaT(NULL)는 앞에 둬서 알려진 버전이 이긴다.
+    s = s.sort_values(["code", "_d", "_k"], na_position="first", kind="stable")
+    parts: list[Any] = []
+    for day in days:
+        w = pd.Timestamp(day)
+        ok = (s["_d"] <= w) & (s["_k"].isna() | (s["_k"] <= w))
+        last = s.loc[ok].drop_duplicates("code", keep="last")
+        parts.append(pd.DataFrame({"code": last["code"].to_numpy(), "date": day,
+                                   "shares_outstanding": last["shares_outstanding"].to_numpy()}))
+    return pd.concat(parts, ignore_index=True)
+
+
+def market_cap_asof(con: Any, code: str, date: str) -> float | None:
+    """Market cap for ``code`` on exactly ``date``: raw close × shares outstanding known on that date.
+
+    레포 규약 "시총 = 원 종가 × 그 시점 주식수"(정정 G21-1)를 따른다.
+
+    - **종가**는 ``|supply_demand.close|`` 의 그날 값이다(정확 일치, 추측 없음). ``daily_bars`` 는 키움 수정주가라
+      원 종가가 아니다 — 예전 판은 그걸 써서 분할 종목의 과거 시총이 분할 배수만큼 틀렸다(감사 M1).
+    - **주식수**는 ``date <= 그날`` 이고 ``knowledge_date`` 가 비었거나 ``<= 그날`` 인 행 중 ``date`` 최신,
+      같은 날이면 ``knowledge_date`` 최신(NULL 은 뒤)이다. 그날 뒤에 알게 된 정정·늦은 DART 행은 쓰지 않는다.
+      ``knowledge_date`` 열이 없는 표(로컬 sqlite)는 ``date`` 만 본다.
+    - 종가·주식수가 0 이하이면 결측이다(0 은 "미보고"). 고른 주식수 행이 0 이어도 더 오래된 행으로 바꾸지 않는다.
+    - 2026-09-14(``AFTERMARKET_FROM``) 이후 날짜는 거부한다 — 그 뒤 원 종가는 애프터마켓 통합가라 정규장 시총이 아니다.
 
     Args:
         con: Open connection (sqlite3 or psycopg2).
         code: Stock code.
-        date: Exact trading date, ``YYYY-MM-DD``.
+        date: Exact trading date, ``YYYY-MM-DD``. 다른 모양이면 어떤 행과도 정확 일치하지 않으므로 ``None``.
 
     Returns:
-        ``close * shares_outstanding``, or ``None`` when either is missing or shares <= 0.
-    """
-    ph = "%s" if _is_pg(con) else "?"
-    cur = con.cursor()
-    cur.execute(
-        f"SELECT close FROM daily_bars WHERE code={ph} AND date={ph}",
-        (code, date),
-    )
-    bar_row = cur.fetchone()
-    if bar_row is None:
-        return None
-    close = bar_row[0]
+        ``close * shares_outstanding``, or ``None`` when either is missing or non-positive.
 
-    cur.execute(
-        f"SELECT shares_outstanding FROM shares_outstanding_history "
-        f"WHERE code={ph} AND date<={ph} ORDER BY date DESC LIMIT 1",
-        (code, date),
+    Raises:
+        swing_it.pipeline.checks.CheckError: ``date`` 가 애프터마켓 오염 시작일(2026-09-14) 이상일 때.
+    """
+    from swing_it.pipeline.checks import check_price_end  # noqa: PLC0415 — 가격 조정 마운트가 이 모듈을 안 끌어오게 부를 때 import
+
+    day = str(date)
+    if not _ISO_DAY.fullmatch(day):
+        return None  # 'YYYY-MM-DD' 정확 일치가 불가능하다 — market_cap_asof_bulk 가 이런 날짜를 건너뛰는 것과 같다.
+    check_price_end(day)
+    closes = _read_raw_close(con, [code], [day])
+    if closes.empty:
+        return None
+    close = float(closes["close"].iloc[0])
+
+    ph = "%s" if _is_pg(con) else "?"
+    has_kd = _shares_have_knowledge_date(con)
+    known = f" AND (knowledge_date IS NULL OR knowledge_date <= {ph})" if has_kd else ""
+    # 같은 기준일 안에서 NULL 을 뒤로: (knowledge_date IS NULL) 은 거짓이 먼저다. NULLS LAST 는 옛 sqlite 에 없다.
+    order = "date DESC, (knowledge_date IS NULL), knowledge_date DESC" if has_kd else "date DESC"
+    cur = con.cursor()
+    cur.execute(  # noqa: S608 — 표는 모듈 상수, 값은 자리표시자
+        f"SELECT shares_outstanding FROM {SHARES_TABLE} WHERE code = {ph} AND date <= {ph}{known} "
+        f"ORDER BY {order} LIMIT 1",
+        (code, day, day) if has_kd else (code, day),
     )
     shares_row = cur.fetchone()
     if shares_row is None:
@@ -1054,10 +1184,9 @@ def market_cap_asof(con: Any, code: str, date: str) -> int | float | None:
 
     # 0 주식수는 "진짜 0"이 아니라 결측이다 — 상장돼 있으면 0 일 수 없다. 가드가 None 만
     # 보면 close*0 = 0 이 정상 시총으로 나가고, 이걸 분모로 쓰는 소비자에서 inf 가 난다.
-    # 게다가 조회가 `date <= 조회일 ORDER BY date DESC LIMIT 1` 이라 0 행이 한 번 들어오면
-    # 그 종목의 최신 점이 되어 이후 모든 조회를 이긴다. 상류(quant-airflow collectors)가
-    # 2026-08-27 에 막았지만 이 테이블에는 kiwoom·dart·krx + 수동 백필이 함께 쓴다.
-    if close is None or shares is None or shares <= 0:
+    # 0 행이 한 번 들어오면 그 종목의 최신 점이 되어 이후 조회를 이긴다 — 더 오래된 행으로 바꾸지 않는다.
+    # 상류(quant-airflow collectors)가 2026-08-27 에 막았지만 이 테이블에는 kiwoom·dart·krx + 수동 백필이 함께 쓴다.
+    if shares is None or shares <= 0 or close <= 0:
         return None
     return close * shares
 
@@ -1065,18 +1194,17 @@ def market_cap_asof(con: Any, code: str, date: str) -> int | float | None:
 def market_cap_asof_bulk(con: Any, df: pd.DataFrame) -> pd.Series:
     """Vectorized :func:`market_cap_asof` for many ``(code, date)`` rows at once.
 
-    Byte-identical semantics to the per-row function — close comes from
-    ``daily_bars`` on the exact date (NOT any close column the caller's
-    frame may already carry, e.g. ``supply_demand.close``: that is a
-    different, not-necessarily-equal price series in this DB — verified by
-    spot-checking real rows, e.g. code 118000 on 2026-03-25 has
-    ``daily_bars.close=2410`` vs ``supply_demand.close=241``). Shares
-    outstanding is the most recent row with ``date <= date`` (lookahead-safe,
-    same rule as the per-row SQL ``date<=? ORDER BY date DESC LIMIT 1``).
+    Same semantics as the per-row function — raw close ``|supply_demand.close|`` on the exact date, shares
+    outstanding known on that date (``knowledge_date`` as-of, newest ``date`` then newest ``knowledge_date``),
+    non-positive close or shares as missing, dates from 2026-09-14 rejected. ``tests/test_static_storage.py``
+    pins row-for-row equality with the per-row function.
 
-    This issues 2 bulk queries total instead of 2 queries per row —
-    ``market_cap_asof`` called in a per-row Python loop over a multi-year
-    dataset means millions of round trips to Postgres.
+    The caller's frame may carry its own close column; it is ignored — this reads the raw close itself.
+
+    This issues a fixed handful of queries (closes, shares, one schema probe) instead of several per row —
+    ``market_cap_asof`` called in a per-row Python loop over a
+    multi-year dataset means millions of round trips to Postgres. Closes are read only for the requested
+    ``(code, date)`` cells: reading the whole price history on every call once cost 166 s in one report run.
 
     Args:
         con: Open connection (sqlite3 or psycopg2).
@@ -1089,70 +1217,42 @@ def market_cap_asof_bulk(con: Any, df: pd.DataFrame) -> pd.Series:
 
     Raises:
         TypeError: The ``date`` column is tz-aware.
-        ValueError: A ``date`` value does not parse as a date (``pd.to_datetime`` lets it through).
+        ValueError: A ``date`` value does not parse as a date, or is missing.
+        swing_it.pipeline.checks.CheckError: A ``YYYY-MM-DD`` date is on or after 2026-09-14 (``AFTERMARKET_FROM``).
     """
     import pandas as pd  # noqa: PLC0415 — pandas is a strategy-layer dep, not storage's
+
+    from swing_it.pipeline.checks import check_price_end  # noqa: PLC0415 — 가격 조정 마운트가 이 모듈을 안 끌어오게 부를 때 import
 
     if df.empty:
         return pd.Series([], dtype=float, index=df.index)
 
-    codes = df["code"].unique().tolist()
-    ph = "%s" if _is_pg(con) else "?"
-    placeholders = ",".join([ph] * len(codes))
-    # 종가는 아래에서 (code, 'YYYY-MM-DD') **정확 일치**로만 붙는다 — 요청 날짜 밖의 행은 읽어도
-    # 버려진다. 예전엔 호출마다 daily_bars 전체 이력(580만 행)을 읽어 sector_flow 한 번에 16회,
-    # 166초를 썼다. 정확 일치할 수 있는 날짜(형식이 맞는 문자열)만 쿼리에 넣는다 — 형식이 다른
-    # 문자열은 예전에도 어떤 행과도 일치하지 않았으므로 결과가 같다.
     if isinstance(df["date"].dtype, pd.DatetimeTZDtype):
-        # 예전엔 merge_asof 가 tz-naive 주식수 날짜와 섞이며 MergeError 로 멈췄다 — 조용한 NaN 대신 계속 멈춘다.
+        # 주식수 날짜는 tz-naive 다 — 조용한 NaN 대신 멈춘다.
         raise TypeError("market_cap_asof_bulk: tz-aware date column is not supported")
     date_strs = df["date"].astype(str)
-    # 아래 merge 에서 하는 파싱을 쿼리 앞으로 당긴다 — 날짜가 아닌 문자열은 바로 예외.
-    # (예전엔 bars·shares 가 비면 파싱 전에 NaN 을 돌려줬다. 그 경우만 예외가 앞당겨진다.)
-    pd.to_datetime(date_strs)
+    # 날짜가 아닌 문자열은 바로 예외. 결측 날짜도 멈춘다(예전엔 merge_asof 가 null 키로 멈췄다).
+    if pd.to_datetime(date_strs).isna().any():
+        raise ValueError("market_cap_asof_bulk: date column has missing values")
+    nan = pd.Series([float("nan")] * len(df), index=df.index)
+    # 종가는 (code, 'YYYY-MM-DD') **정확 일치**로만 붙는다. 형식이 다른 문자열은 어떤 행과도 일치하지 않으므로 묻지 않는다.
     wanted = sorted({s for s in date_strs.unique() if isinstance(s, str) and _ISO_DAY.fullmatch(s)})
     if not wanted:
-        return pd.Series([float("nan")] * len(df), index=df.index)
-    date_ph = ",".join([ph] * len(wanted))
-    bars = pd.read_sql_query(
-        f"SELECT code, date, close FROM daily_bars WHERE code IN ({placeholders}) "
-        f"AND date IN ({date_ph})",
-        con,
-        params=[*codes, *wanted],
-    )
-    bars["date"] = bars["date"].astype(str)
+        return nan
+    check_price_end(wanted[-1])
 
-    shares = pd.read_sql_query(
-        f"SELECT code, date, shares_outstanding FROM shares_outstanding_history "
-        f"WHERE code IN ({placeholders})",
-        con,
-        params=codes,
-    )
-    if bars.empty or shares.empty:
-        return pd.Series([float("nan")] * len(df), index=df.index)
+    codes = [str(c) for c in df["code"].unique()]
+    closes = _read_raw_close(con, codes, wanted)
+    shares = read_shares_outstanding(con, codes, knowledge_date=True)
+    if closes.empty or shares.empty:
+        return nan
+    picked = _pick_shares_asof(shares, wanted)
 
-    shares["date"] = pd.to_datetime(shares["date"].astype(str))
-    # merge_asof with `by=` still requires the `on` column sorted globally
-    # (not just within each `by` group) — sort by date first, code second.
-    shares = shares.sort_values(["date", "code"])
-
-    d = df[["code"]].reset_index(drop=True).copy()
-    d["date_str"] = df["date"].astype(str).to_numpy()
-    d["_row"] = d.index
-    d = d.merge(bars, left_on=["code", "date_str"], right_on=["code", "date"], how="left")
-    d["date"] = pd.to_datetime(d["date_str"])
-    d_sorted = d.sort_values(["date", "code"])
-
-    merged = pd.merge_asof(
-        d_sorted,
-        shares[["code", "date", "shares_outstanding"]],
-        on="date",
-        by="code",
-        direction="backward",
-    )
-    merged = merged.sort_values("_row")
-    # per-row 와 동일 semantics: 주식수가 0 이하면 결측으로 떨어뜨린다(더 오래된 유효
-    # 행으로 대체하지 않는다 — 그러면 두 함수의 결과가 갈린다).
-    merged.loc[merged["shares_outstanding"] <= 0, "shares_outstanding"] = float("nan")
-    market_cap = (merged["close"] * merged["shares_outstanding"]).to_numpy()
-    return pd.Series(market_cap, index=df.index)
+    key = pd.DataFrame({"code": df["code"].astype(str).to_numpy(), "date": date_strs.to_numpy()})
+    # how="left" 는 왼쪽 순서를 지키고, 오른쪽 키가 (code, date) 마다 하나라 행 수도 그대로다.
+    out = key.merge(closes, on=["code", "date"], how="left").merge(picked, on=["code", "date"], how="left")
+    close = out["close"].astype(float)
+    sh = out["shares_outstanding"].astype(float)
+    # per-row 와 같은 규칙: 종가·주식수 0 이하는 결측(더 오래된 유효 행으로 대체하지 않는다).
+    cap = (close * sh).where((close > 0) & (sh > 0))
+    return pd.Series(cap.to_numpy(float), index=df.index)
