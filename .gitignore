@@ -1,5 +1,9 @@
 # 비밀키
 .env
+.env.*
+!.env.example
+# 개인 Claude Code 설정(권한·경로) — 공유 설정 .claude/settings.json 만 추적한다
+.claude/settings.local.json
 
 # 데이터 산출물 (SQLite DB, CSV, 차트)
 data/
@@ -10,7 +14,7 @@ collect.log
 
 # 옛 일일 리포트 산출물 — 리포트는 별도 저장소로 옮겼고 운영 체크아웃에 폴더만 남아 있다
 /reports/
-# README 커버 이미지는 추적 (재현: scripts/make_figures.py)
+# README 커버 이미지는 추적 (재현: scripts/make_hero.py · scripts/make_research_figures.py)
 !docs/images/*.png
 
 # Python
@@ -36,3 +40,7 @@ research/bo_best_params.json
 
 # Orca 앱 드롭(책 PDF 등 저작권 자료가 들어온 적 있다) — 커밋 대상이 아니다
 .orca/
+
+# 로컬 도구 산출물 — 코드 그래프(graphify)와 피클 캐시(book/riskmodel 등)
+graphify-out/
+*.pkl
