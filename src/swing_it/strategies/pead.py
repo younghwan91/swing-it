@@ -309,7 +309,9 @@ def recommend_holdings(
     Args:
         prices: Long ``code``/``date``/``close``/``trade_value``.
         earnings_panel: Output of ``earnings_yoy_panel`` (``code``/``date``/``yoy``).
-        shares: ``code``/``date``/shares-outstanding (for the cap tier).
+        shares: ``code``/``date``/shares-outstanding (for the cap tier; the count is the
+            last column). Only snapshots dated on or before ``asof`` are used — the
+            same backward as-of join as :func:`market_cap_panel`.
         top_n, adv_floor, adv_window, cap_rank: As in the backtest.
         asof: Date (``YYYY-MM-DD``) to build the book for; default = latest.
 
@@ -325,8 +327,11 @@ def recommend_holdings(
     t = dates.index(asof) if asof else len(dates) - 1
     adv = V[:, max(0, t - adv_window):t].mean(axis=1)
     price_t = C[:, t]
-    sh = shares.rename(columns={shares.columns[-1]: "sh"}).sort_values("date").groupby("code")["sh"].last()
-    cap = pd.Series(price_t, index=codes) * sh.reindex(codes)
+    # 주식수는 asof 그날까지의 스냅숏만 쓴다(market_cap_panel 의 backward as-of). 예전엔 전체 이력의 마지막 값을 써서
+    # 과거 asof 에 미래 주식수가 들어갔다(감사 M8).
+    day = pd.Timestamp(dates[t]).strftime("%Y-%m-%d")
+    cap_t = market_cap_panel(pd.DataFrame({"code": codes, "date": day, "close": price_t}), shares)
+    cap = cap_t.set_index("code")["market_cap"].reindex(codes)
     yoy = (
         earnings_panel.pivot_table(index="code", columns="date", values="yoy", aggfunc="first")
         .reindex(index=codes, columns=dates).to_numpy(float)[:, t]
@@ -368,7 +373,9 @@ def main() -> int:
     """
     import argparse
     import pandas as _pd
-    from ..storage import connect, read_periodic_filings, read_prices, read_supply_demand, db_default
+    from ..storage import (
+        connect, read_periodic_filings, read_prices, read_shares_outstanding, read_supply_demand, db_default,
+    )
     from ..features.earnings_asof import asof_known_dates
     from ..features.fundamentals import combined_signal, earnings_yoy_panel
     from ..price_adjust import AFTERMARKET_FROM
@@ -418,9 +425,8 @@ def main() -> int:
     # end= 로 애프터마켓 오염 구간(2026-09-14~)을 잘라낸다 — 고가·저가·종가·거래대금이 정규장 값이 아니다.
     prices = read_prices(con, cols=("code", "date", "close", "trade_value"), end=args.end)
     prices = prices[prices["code"].isin(codes)]
-    shares = None if args.no_value else _pd.read_sql_query(
-        "SELECT code,date,shares_outstanding FROM shares_outstanding_history WHERE code = ANY(%(c)s)",
-        con, params={"c": codes})
+    # 주식수는 storage 정문으로 읽는다 — 예전 `= ANY(%s)` 직접 SELECT 는 Postgres 전용이라 sqlite 에서 죽었다(감사 L4).
+    shares = None if args.no_value else read_shares_outstanding(con, codes)
     # 시총 = 원 종가 × 그 시점 주식수(정정 G21-1). 수정주가 종가(daily_bars_adjusted)에 그 시점 주식수를 곱하면
     # 분할 이전 시총이 분할 비율만큼 작아져 E/P 순위가 틀어진다. daily_bars 도 원 종가가 아니다(키움 수정주가 —
     # price_adjust 모듈 docstring). 원 종가는 supply_demand.close(확정치, 네이버 폐지 백필 포함)를 정문으로 읽는다.
@@ -443,9 +449,10 @@ def main() -> int:
     yoy = earnings_yoy_panel(ea.dropna(subset=["yoy"]), dates, avail_col=avail_col, tie_col=tie_col)
     # Pure PEAD (--no-value) needs only earnings + prices; the value blend adds a
     # market-cap (shares) dependency for marginal benefit on the long-only form.
+    # 위에서 만든 YoY 패널을 넘긴다 — combined_signal 이 같은 입력으로 같은 패널을 한 번 더 만들던 자리다.
     sig = None if args.no_value else combined_signal(
         ea, market_cap_panel(raw_close, shares), dates, value_weight=args.value_weight,
-        avail_col=avail_col, tie_col=tie_col)
+        avail_col=avail_col, tie_col=tie_col, yoy=yoy)
     cost_note: str | None = None
     if args.staggered and not args.market_neutral:
         _, s = staggered_backtest(

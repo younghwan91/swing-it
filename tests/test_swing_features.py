@@ -52,6 +52,26 @@ def test_read_dart_merges_files_and_dedupes(tmp_path):
     assert list(ev["code"]) == ["000001"]  # 정정(is_correction=1) 은 빠진다
 
 
+def test_read_dart_closes_each_connection(tmp_path, monkeypatch):
+    """#26 L5: ``with sqlite3.connect(...)`` 는 커밋만 하고 연결을 열어 둔다 — 읽은 뒤 닫혀 있어야 한다."""
+    db = tmp_path / "a.db"
+    _dart_db(db, [("1", "20240105", "000001", "", "Y", "신규시설투자등", "시설투자", 0)])
+    real_connect = sqlite3.connect
+    opened = []
+
+    def spy(*args, **kwargs):
+        con = real_connect(*args, **kwargs)
+        opened.append(con)
+        return con
+
+    monkeypatch.setattr(sqlite3, "connect", spy)
+    df = read_dart([str(db)])
+    assert list(df["rcept_no"]) == ["1"]
+    assert len(opened) == 1
+    with pytest.raises(sqlite3.ProgrammingError):
+        opened[0].execute("SELECT 1")   # 닫힌 연결
+
+
 def test_align_to_trading_days_rolls_weekend_and_merges():
     days = pd.DatetimeIndex(["2024-01-05", "2024-01-08", "2024-01-09"])
     ev = pd.DataFrame({

@@ -80,8 +80,11 @@ def universe_market_return(
         tv["date"] = tv["date"].astype(str)
         tv["trade_value"] = tv["trade_value"].abs()
         tv = tv.sort_values(["code", "date"])
-        tv["adv"] = tv.groupby("code")["trade_value"].transform(
-            lambda s: s.rolling(adv_window, min_periods=adv_window).mean())
+        # 종목별 람다 대신 groupby-rolling 한 번 — 같은 커널이 종목 경계에서 상태를 새로 시작해 값이 같다
+        # (tests/test_perf_equivalence.py). tv 가 code·date 로 정렬돼 droplevel 한 인덱스 순서가 tv 와 같다.
+        adv = (tv.groupby("code")["trade_value"].rolling(adv_window, min_periods=adv_window).mean()
+               if len(tv) else tv["trade_value"].astype(float))
+        tv["adv"] = adv.droplevel(0) if adv.index.nlevels > tv.index.nlevels else adv
         if adv_exclude_today:
             tv["adv"] = tv.groupby("code")["adv"].shift(1)
         df = df.merge(tv[["code", "date", "adv"]], on=["code", "date"], how="left")

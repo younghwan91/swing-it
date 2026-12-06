@@ -151,12 +151,9 @@ def test_only_known_writers_open_a_writable_session():
     assert found == _KNOWN_WRITERS
 
 
-def _insert_bar(con, code, date, close):
-    con.execute(
-        "INSERT INTO daily_bars(code, date, open, high, low, close, volume, trade_value) "
-        "VALUES (?, ?, ?, ?, ?, ?, 0, 0)",
-        (code, date, close, close, close, close),
-    )
+def _insert_close(con, code, date, close):
+    # 시총의 종가는 원 종가 supply_demand.close 다(#20). daily_bars 는 키움 수정주가라 쓰지 않는다.
+    con.execute("INSERT INTO supply_demand(code, date, close) VALUES (?, ?, ?)", (code, date, close))
     con.commit()
 
 
@@ -170,7 +167,7 @@ def _insert_shares(con, code, date, shares):
 
 def test_market_cap_asof_normal_case(tmp_path):
     con = connect(tmp_path / "t.db")
-    _insert_bar(con, "005930", "2026-02-01", 70000)
+    _insert_close(con, "005930", "2026-02-01", 70000)
     _insert_shares(con, "005930", "2026-02-01", 1000000)
 
     assert market_cap_asof(con, "005930", "2026-02-01") == 70000 * 1000000
@@ -181,7 +178,7 @@ def test_market_cap_asof_avoids_lookahead_bias(tmp_path):
     con = connect(tmp_path / "t.db")
     _insert_shares(con, "005930", "2026-01-01", 1000000)
     _insert_shares(con, "005930", "2026-03-01", 2000000)  # simulates a later stock split
-    _insert_bar(con, "005930", "2026-02-01", 70000)
+    _insert_close(con, "005930", "2026-02-01", 70000)
 
     # 2026-02-01 is between the two share counts — must use the earlier
     # (on-or-before) 1,000,000 figure, never the later 2,000,000 one.
@@ -191,7 +188,7 @@ def test_market_cap_asof_avoids_lookahead_bias(tmp_path):
 
 def test_market_cap_asof_returns_none_without_shares_data(tmp_path):
     con = connect(tmp_path / "t.db")
-    _insert_bar(con, "005930", "2026-02-01", 70000)
+    _insert_close(con, "005930", "2026-02-01", 70000)
 
     assert market_cap_asof(con, "005930", "2026-02-01") is None
     con.close()
@@ -206,7 +203,7 @@ def test_market_cap_asof_treats_zero_shares_as_missing(tmp_path):
     con = connect(tmp_path / "t.db")
     _insert_shares(con, "005930", "2026-01-01", 1000000)
     _insert_shares(con, "005930", "2026-01-15", 0)      # 파싱 실패가 0 으로 적재된 행
-    _insert_bar(con, "005930", "2026-02-01", 70000)
+    _insert_close(con, "005930", "2026-02-01", 70000)
 
     assert market_cap_asof(con, "005930", "2026-02-01") is None
     con.close()
@@ -222,8 +219,8 @@ def test_market_cap_asof_bulk_matches_per_row_on_zero_shares(tmp_path):
     _insert_shares(con, "005930", "2026-01-01", 1000000)
     _insert_shares(con, "005930", "2026-01-15", 0)
     _insert_shares(con, "000660", "2026-01-01", 500000)
-    _insert_bar(con, "005930", "2026-02-01", 70000)
-    _insert_bar(con, "000660", "2026-02-01", 20000)
+    _insert_close(con, "005930", "2026-02-01", 70000)
+    _insert_close(con, "000660", "2026-02-01", 20000)
 
     df = pd.DataFrame({"code": ["005930", "000660"], "date": ["2026-02-01", "2026-02-01"]})
     out = market_cap_asof_bulk(con, df)
@@ -304,6 +301,20 @@ def test_read_supply_demand_window_scopes_the_delisted_expectation(tmp_path):
     con.close()
 
 
+def test_read_supply_demand_default_cols_pass_the_delisted_guards(tmp_path):
+    """#26 L2: 기본 열에 키움 전용 ``individual`` 이 있어 ``read_supply_demand(con)`` 이 늘 터졌다."""
+    from swing_it.storage import read_supply_demand
+
+    con = connect(tmp_path / "t.db")
+    _supply_schema(con)
+    _insert_supply(con, "900010", "2026-01-05", None, 3.0, 4.0, "naver")   # 폐지분(individual NULL)
+    _insert_supply(con, "005930", "2026-01-05", 1.0, 2.0, 3.0, "kiwoom")
+    df = read_supply_demand(con)
+    assert list(df.columns) == ["code", "date", "foreign_", "institution"]
+    assert set(df["code"]) == {"900010", "005930"}
+    con.close()
+
+
 
 def test_market_cap_asof_bulk_date_filter_matches_per_row(tmp_path):
     """요청 날짜만 읽는 bulk 가 정의(행별 market_cap_asof)와 행마다 같은가 — 여러 날짜·0주·결측."""
@@ -319,11 +330,11 @@ def test_market_cap_asof_bulk_date_filter_matches_per_row(tmp_path):
     for c in codes:
         for d in days:
             if rng.random() < 0.85:
-                _insert_bar(con, c, d, int(rng.integers(1000, 90000)))
+                _insert_close(con, c, d, int(rng.integers(1000, 90000)))
         for d in sorted(rng.choice(days, 4, replace=False)):
             _insert_shares(con, c, d, int(rng.choice([0, 5_000_000, 12_345_678])))
     ask = pd.DataFrame({"code": rng.choice(codes + ["999999"], 300),
-                        "date": rng.choice(days + ["2025-12-31", "2027-01-04"], 300)})
+                        "date": rng.choice(days + ["2025-12-31", "2026-06-01"], 300)})
     def per_row(frame):
         vals = [market_cap_asof(con, c, d) for c, d in zip(frame["code"], frame["date"])]
         return np.array([np.nan if v is None else float(v) for v in vals])
@@ -343,7 +354,7 @@ def test_market_cap_asof_bulk_date_filter_matches_per_row(tmp_path):
     with pytest.raises(TypeError):
         market_cap_asof_bulk(con, ts.assign(date=ts["date"].dt.tz_localize("Asia/Seoul")))
     missing = ask.copy()
-    missing.loc[missing.index[:3], "date"] = None  # 결측 날짜: 예전처럼 merge 에서 예외(종류는 pandas 가 정함)
+    missing.loc[missing.index[:3], "date"] = None  # 결측 날짜는 조용한 NaN 이 아니라 예외(파싱 실패든 결측 검사든)
     with pytest.raises((ValueError, TypeError)):
         market_cap_asof_bulk(con, missing)
 
