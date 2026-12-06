@@ -7,8 +7,9 @@ not a shared package. This module keeps only what strategies/features read:
 fallback) and ``market_cap_asof()``/``market_cap_asof_bulk()``.
 ``connect()`` dispatches on the connection string: a
 ``postgresql://``/``postgres://`` DSN opens Postgres (psycopg2, imported
-lazily so sqlite-only use never needs it installed); anything else opens a
-local sqlite file exactly as before.
+lazily so sqlite-only use never needs it installed) in a read-only session
+unless the caller passes ``readonly=False``; anything else opens a local
+sqlite file exactly as before.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from swing_it.settings import ENV_KR_QUANT_DB, load_settings
+from swing_it.settings import ENV_KR_QUANT_DB, PG_CONNECT_TIMEOUT_S, load_settings
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -265,15 +266,23 @@ def default_db_path() -> Path:
     return Path(__file__).resolve().parents[2] / "data" / "swing_it.db"
 
 
-def connect(db_path: str | Path | None = None) -> Any:
+def connect(db_path: str | Path | None = None, *, readonly: bool = True) -> Any:
     """Open a connection with row access.
 
     ``db_path`` starting with ``postgresql://``/``postgres://`` opens Postgres
     (e.g. TimescaleDB) via psycopg2. Anything else is treated as a sqlite file
     path (default: ``<repo>/data/swing_it.db``, dirs created as needed).
 
+    The Postgres session is **read-only by default** — the DB is the shared
+    production ``kr_quant``. Writers say so explicitly with ``readonly=False``
+    (``price_adjust --rebuild-db``, ``news.judgments_db.connect_db``). The
+    connection attempt gives up after
+    :data:`swing_it.settings.PG_CONNECT_TIMEOUT_S` seconds.
+
     Args:
         db_path: Postgres DSN, sqlite file path, or ``None`` for :func:`default_db_path`.
+        readonly: Postgres only — ``set_session(readonly=...)``. The sqlite path
+            ignores it: a local dev file that :func:`init_db` must be able to write.
 
     Returns:
         A psycopg2 connection for a DSN; otherwise a ``sqlite3.Connection`` with
@@ -285,7 +294,8 @@ def connect(db_path: str | Path | None = None) -> Any:
     if isinstance(db_path, str) and db_path.startswith(_PG_PREFIXES):
         import psycopg2  # noqa: PLC0415 — optional dep, only needed for this path
 
-        con = psycopg2.connect(db_path)
+        con = psycopg2.connect(db_path, connect_timeout=PG_CONNECT_TIMEOUT_S)
+        con.set_session(readonly=readonly)
         # Schema (tables, hypertables, compression policy) is provisioned by
         # quant-airflow/sql/init_timescale.sql, not here — init_db() only
         # applies to the sqlite path.

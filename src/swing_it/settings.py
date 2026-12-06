@@ -29,6 +29,10 @@ ENV_SWING_DART_DBS = "SWING_DART_DBS"
 #: Thread cap for numba/BLAS; :func:`swing_it.book.pool.fork_pool` warns when it is absent.
 ENV_OMP_NUM_THREADS = "OMP_NUM_THREADS"
 
+#: Seconds :func:`swing_it.storage.connect` waits for Postgres to accept the connection
+#: (libpq ``connect_timeout``). Without it an unreachable DB hangs an unattended run forever.
+PG_CONNECT_TIMEOUT_S = 10
+
 
 @dataclass(frozen=True)
 class Settings:

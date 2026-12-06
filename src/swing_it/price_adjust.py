@@ -746,7 +746,8 @@ def main() -> int:
                     help="진단만 하지 않고 daily_bars_adjusted 테이블을 전체 재계산해 upsert")
     args = ap.parse_args()
     from swing_it.storage import connect, db_default
-    con = connect(args.db or db_default())
+    # --rebuild-db 만 daily_bars_adjusted 에 쓴다(운영 DAG daily/weekly_price_adjust·daily_finalize). 진단은 읽기 전용.
+    con = connect(args.db or db_default(), readonly=not args.rebuild_db)
 
     if args.rebuild_db:
         n = rebuild_adjusted_table(con)
