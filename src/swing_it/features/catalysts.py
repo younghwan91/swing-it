@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from swing_it.settings import load_settings
+
 #: scalp-it 이 쌓는 DART 사본. ``SWING_DART_DBS`` (os.pathsep 구분)로 덮어쓴다.
 DEFAULT_DART_DBS = tuple(
     str(Path.home() / "git" / "scalp-it" / "data" / name)
@@ -48,7 +50,7 @@ def dart_db_paths() -> list[str]:
     Returns:
         빈 문자열을 뺀 경로 목록. 파일이 실제로 있는지는 보지 않는다.
     """
-    env = os.environ.get("SWING_DART_DBS")
+    env = load_settings().swing_dart_dbs
     return [p for p in (env.split(os.pathsep) if env else DEFAULT_DART_DBS) if p]
 
 

@@ -19,6 +19,8 @@ import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from swing_it.settings import ENV_KR_QUANT_DB, load_settings
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
@@ -44,16 +46,16 @@ def load_env_db() -> str:
     Returns:
         KR_QUANT_DB 값(환경 변수 우선, 없으면 CWD ``.env``). 둘 다 없으면 ``""``.
     """
-    v = os.environ.get("KR_QUANT_DB")
+    v = load_settings().kr_quant_db
     if v:
         return v
     env_file = Path(".env")
     if env_file.is_file():
         for line in env_file.read_text(encoding="utf-8").splitlines():
-            if line.startswith("KR_QUANT_DB"):
+            if line.startswith(ENV_KR_QUANT_DB):
                 v = line.split("=", 1)[1].strip().strip('"').strip("'")
                 if v:
-                    os.environ["KR_QUANT_DB"] = v
+                    os.environ[ENV_KR_QUANT_DB] = v
                     return v
     return ""
 
@@ -69,7 +71,7 @@ def db_default() -> str:
     Returns:
         ``KR_QUANT_DB`` DSN, or the local sqlite path from :func:`default_db_path` as a string.
     """
-    return os.environ.get("KR_QUANT_DB") or str(default_db_path())
+    return load_settings().kr_quant_db or str(default_db_path())
 
 # ka10059 (투자자기관별종목별) net-buy fields → DB columns.
 # Order matters: it defines the column order for ``supply_demand`` inserts.
