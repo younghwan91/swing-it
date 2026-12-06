@@ -94,11 +94,13 @@ class LabelFields(TypedDict):
 
 
 class MessagesRequest(TypedDict):
-    """A synchronous Messages API body (:func:`swing_it.news.labelset.haiku_request`)."""
+    """A Messages API body (:func:`swing_it.news.labelset.haiku_request`) — the ``params`` of
+    :func:`swing_it.news.judge.build_request`, so ``system`` is one ``cache_control`` text block (a string only when
+    caching is off)."""
 
     model: str
     max_tokens: int
-    system: str
+    system: str | list[dict[str, Any]]
     thinking: dict[str, str]
     messages: list[dict[str, Any]]
 
