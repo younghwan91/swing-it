@@ -210,8 +210,8 @@ def market_cap_panel(prices: pd.DataFrame, shares: pd.DataFrame) -> pd.DataFrame
     p = p.sort_values("date")
     s = s.sort_values("date")
     mc = pd.merge_asof(p, s, on="date", by="code", direction="backward")
-    # 주식수 0 이하는 결측이다(storage.market_cap_asof 와 같은 규약) — 0 시총은 E/P 분모에서 inf 가 된다.
-    mc["market_cap"] = mc["close"] * mc["shares"].where(mc["shares"] > 0)
+    # 종가·주식수 0 이하는 결측이다(0 은 "미보고") — 0 시총은 E/P 분모에서 inf 가 된다.
+    mc["market_cap"] = (mc["close"] * mc["shares"]).where((mc["close"] > 0) & (mc["shares"] > 0))
     mc["date"] = mc["date"].dt.strftime("%Y-%m-%d")
     return mc[["code", "date", "market_cap"]]
 
@@ -274,7 +274,7 @@ def main() -> int:
     """
     import argparse
     import pandas as _pd
-    from ..storage import connect, read_prices, db_default
+    from ..storage import connect, read_prices, read_supply_demand, db_default
     from ..features.fundamentals import combined_signal, earnings_yoy_panel
     from ..price_adjust import AFTERMARKET_FROM
 
@@ -315,11 +315,12 @@ def main() -> int:
     shares = None if args.no_value else _pd.read_sql_query(
         "SELECT code,date,shares_outstanding FROM shares_outstanding_history WHERE code = ANY(%(c)s)",
         con, params={"c": codes})
-    # 시총 = 원 종가(daily_bars) × 그 시점 주식수 — storage.market_cap_asof 와 같은 규약(정정 G21-1).
-    # 수정주가 종가에 그 시점 주식수를 곱하면 분할 이전 시총이 분할 비율만큼 작아져 E/P 순위가 틀어진다.
+    # 시총 = 원 종가 × 그 시점 주식수(정정 G21-1). 수정주가 종가(daily_bars_adjusted)에 그 시점 주식수를 곱하면
+    # 분할 이전 시총이 분할 비율만큼 작아져 E/P 순위가 틀어진다. daily_bars 도 원 종가가 아니다(키움 수정주가 —
+    # price_adjust 모듈 docstring). 원 종가는 supply_demand.close(확정치, 네이버 폐지 백필 포함)를 정문으로 읽는다.
     raw_close = None
     if not args.no_value:
-        raw_close = read_prices(con, cols=("code", "date", "close"), table="daily_bars", end=args.end)
+        raw_close = read_supply_demand(con, cols=("code", "date", "close"), end=args.end)
         raw_close = raw_close[raw_close["code"].isin(codes)].copy()
         raw_close["date"] = raw_close["date"].astype(str)
     con.close()
