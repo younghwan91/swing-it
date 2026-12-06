@@ -659,11 +659,46 @@ def render(res: dict) -> str:  # noqa: C901 — 표 나열
     return "\n".join(L)
 
 
+def diag_t4(con) -> dict:
+    """§7 규칙 5 원인 조사(진단, 팔 아님): T4 BASE 를 원 ``regime_switch.load_frames`` 의 실적 읽기(최신 버전만, 상한 없음)로.
+
+    가격은 같은 ``end`` 로 읽는다(원 러너는 표 전체를 읽었다 — 지금 그러면 애프터마켓 오염 구간까지 읽는다).
+    사전등록 팔과의 차이는 실적 읽기 하나뿐이다. 나머지 차이(가격 표 수리·백필, 코드 이관)는 이것으로 가를 수 없다.
+    """
+    prices = load_prices(con, END_T4)
+    ea = read_earnings(con, cols=("code", "period", "avail_date", "netinc", "netinc_prior", "knowledge_date"))
+    ea["yoy"] = _yoy_vec(ea["netinc"], ea["netinc_prior"])
+    dates = sorted(prices["date"].unique())
+    panel = earnings_yoy_panel(ea.dropna(subset=["yoy"]), dates, knowledge_col="knowledge_date")
+    r = t4_arm(prices, panel, False)
+    book = r.pop("_book")
+    for k in ("_daily_mkt", "_pe_lo"):
+        r.pop(k)
+    r["book_first_month"], r["book_last_month"] = str(book.index[0]), str(book.index[-1])
+    r["price_first_date"], r["price_last_date"] = dates[0], dates[-1]
+    r["earnings_rows_latest_version"] = int(len(ea))
+    r["earnings_rows_after_end"] = int((pd.to_datetime(ea["avail_date"]) > pd.Timestamp(END_T4)).sum())
+    return r
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="PEAD·헤지 재검증(사전등록 REVERIFY_PREREG.md)")
     ap.add_argument("--render", action="store_true", help="RESULTS.json 을 읽어 표만 출력(DB 안 읽음)")
+    ap.add_argument("--diag-t4", action="store_true",
+                    help="§7 규칙 5 원인 조사: T4 BASE 를 원 러너의 실적 읽기로(DIAG_T4.json, 판정 아님)")
     args = ap.parse_args()
     require_stage(*PIPELINE)
+
+    if args.diag_t4:
+        load_env_db()
+        con = connect(db_default())
+        d = diag_t4(con)
+        con.close()
+        (OUT / "DIAG_T4.json").write_text(json.dumps(_jsonable(d), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        a = d["always_on"]
+        print(f"진단 T4 BASE(원 실적 읽기) always-on n={a['n']} Sharpe={a['sharpe']:.3f} MDD={a['mdd']:.3f} "
+              f"NW-t={a['nw_t']:+.2f} 월 {d['book_first_month']}~{d['book_last_month']} 가격 {d['price_first_date']}~", flush=True)
+        return 0
 
     if args.render:
         print(render(json.loads((OUT / "RESULTS.json").read_text(encoding="utf-8"))))
