@@ -178,6 +178,40 @@ def test_rule_k_requires_end_on_read_prices_in_a_declared_runner(lint, tmp_path,
     assert _rule_k(lint, tmp_path / "ok", monkeypatch, good) == []
 
 
+_DB_ARG = '    ap.add_argument("--db")\n'
+
+
+def _runner_reading_prices(end: str, args: str = _DB_ARG) -> str:
+    """``_RUNNER_OK`` 가 ``read_prices(..., end=<end>)`` 를 부르고 인자 선언을 ``args`` 로 바꾼 러너."""
+    src = _RUNNER_OK.replace("    connect(args.db)\n", f"    read_prices(connect(args.db), end={end})\n").replace(
+        "from swing_it.storage import connect", "from swing_it.storage import connect, read_prices").replace(_DB_ARG, args)
+    assert "read_prices(connect" in src and args in src
+    return src
+
+
+@pytest.mark.parametrize("end,args", [
+    ("None", _DB_ARG),
+    ("args.end", _DB_ARG + '    ap.add_argument("--end")\n'),
+    ("args.end", _DB_ARG + '    ap.add_argument("--end", type=str, default=None)\n'),
+    ("args.to", _DB_ARG + '    ap.add_argument("--to", "--price-end", action="store")\n'),
+    ("args.last", _DB_ARG + '    ap.add_argument("-l", dest="last")\n'),
+], ids=["literal_none", "cli_without_default", "cli_default_none", "cli_long_alias", "cli_dest"])
+def test_rule_k_refuses_an_end_that_can_be_none(lint, tmp_path, monkeypatch, end, args):
+    """#19 — ``end`` 키워드가 있는지만 보면 ``end=None``·``end=args.end``(기본값 None)가 지나가 표 전체, 2026-09-14~ 오염 구간까지 읽는다."""
+    out = _rule_k(lint, tmp_path, monkeypatch, _runner_reading_prices(end, args))
+    assert len(out) == 1 and "None 일 수 있다" in out[0], out
+
+
+@pytest.mark.parametrize("end,args", [
+    ('"2023-12-28"', _DB_ARG),
+    ("args.end", _DB_ARG + '    ap.add_argument("--end", default="2023-12-28")\n'),
+    ("args.end", _DB_ARG + '    ap.add_argument("--end", required=True)\n'),
+    ("args.end", _DB_ARG + '    ap.add_argument("end")\n'),
+], ids=["literal_date", "cli_with_default", "cli_required", "positional"])
+def test_rule_k_accepts_an_end_that_is_always_given(lint, tmp_path, monkeypatch, end, args):
+    assert _rule_k(lint, tmp_path, monkeypatch, _runner_reading_prices(end, args)) == []
+
+
 def test_rule_k_ignores_files_that_touch_no_data(lint, tmp_path, monkeypatch):
     src = "import json\n\ndef f(x):\n    return json.dumps(x)\n"
     assert _rule_k(lint, tmp_path, monkeypatch, src, where="scripts") == []
@@ -324,7 +358,10 @@ def test_rule_k_does_not_flag_a_normal_runner(lint, tmp_path, monkeypatch, src):
     _HEAD + "import m\nCACHE = m.load_everything()\ndef main():\n" + _GATE + _MAIN,
     'from swing_it.pipeline import require_stage\nPIPELINE = ("x", 1)\ndef main():\n' + _GATE
     + "    my_engine()\n" + _MAIN,
-], ids=["attribute_access", "imported_parse_args", "getattr", "unknown_call_at_import", "wrong_stage_without_backtest"])
+    _HEAD + "from swing_it.storage import read_prices\ndef main(end=None):\n" + _GATE
+    + "    read_prices(1, end=end)\n" + _MAIN,
+], ids=["attribute_access", "imported_parse_args", "getattr", "unknown_call_at_import", "wrong_stage_without_backtest",
+        "end_from_a_none_variable"])
 def test_rule_k_known_limits_are_the_documented_ones(lint, tmp_path, monkeypatch, src):
     assert _rule_k(lint, tmp_path, monkeypatch, src) == [], src
 

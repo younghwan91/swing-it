@@ -593,8 +593,16 @@ id = "new-runner-reads-prices-without-end"
 why = "새 러너가 end 없이 읽으면 오염 구간까지 읽는다"
 guards = ["tests/test_check_guardrails.py::test_rule_k_requires_end_on_read_prices_in_a_declared_runner"]
 file = "scripts/check_guardrails.py"
-find = "    if any(names.name(n) == \"read_prices\" and not any(k.arg == \"end\" for k in n.keywords)"
-replace = "    if False and any(names.name(n) == \"read_prices\" and not any(k.arg == \"end\" for k in n.keywords)"
+find = "        if end is None:\n            return \"read_prices 에 end= 가 없다"
+replace = "        if False:\n            return \"read_prices 에 end= 가 없다"
+
+[[mutation]]
+id = "new-runner-reads-prices-with-end-none"
+why = "end=None·기본값 없는 --end 를 받으면 end= 를 적고도 표 전체, 오염 구간까지 읽는다(#19)"
+guards = ["tests/test_check_guardrails.py::test_rule_k_refuses_an_end_that_can_be_none"]
+file = "scripts/check_guardrails.py"
+find = "        if _end_may_be_none(end, cli_none):\n"
+replace = "        if False:\n"
 
 [[mutation]]
 id = "periodic-required-from-back-to-2019q1"
