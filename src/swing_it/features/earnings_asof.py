@@ -37,6 +37,53 @@ REPRODUCE_B = {"tie_col": None, "periodic_required_from": "2019Q1", "knowledge_n
 YOY_COLS = ("code", "period", "avail_date", "knowledge_date", "netinc", "netinc_prior")
 
 
+def asof_known_dates(ea: pd.DataFrame, per: pd.DataFrame, dates: Sequence[Any], *,
+                     periodic_required_from: str = PERIODIC_REQUIRED_FROM) -> tuple[pd.DataFrame, int]:
+    """실적 행마다 쓸 수 있는 첫 거래일 ``known_date`` 를 붙인다 — :func:`yoy_strict_wide` 의 날짜 규칙 그 자체.
+
+    첫날은 max(avail_date, 정기보고서 첫 접수일)의 **다음 거래일**이다. ``periodic_required_from`` 이후 분기는 정기보고서가
+    없으면 뺀다. ``dates`` 안에 다음 거래일이 없는 행(마지막 날 뒤에 알려진 행)도 뺀다. ``end`` 상한 검사는 하지 않는다 —
+    ``dates`` 뒤에 알려진 행은 어차피 빠지고, 상한 검사는 :func:`yoy_strict_wide` 가 한다.
+
+    ``avail_date`` 단일 축 경로(``earnings_yoy_panel`` 기본)를 쓰던 호출자가 ``avail_col="known_date"`` 로 이 규칙을
+    켜는 데 쓴다(``sw-pead --earnings-asof``, PEAD 재검증 A3).
+
+    Args:
+        ea: ``code``·``period``·``avail_date`` 를 가진 실적 행. 다른 열은 그대로 실려 나간다.
+        per: code·period·per(정기보고서 첫 접수일).
+        dates: 단조 증가하는 거래일 — "다음 거래일"을 여기서 잰다.
+        periodic_required_from: 이 분기부터 정기보고서가 없으면 뺀다.
+
+    Returns:
+        ``(행, 뺀 수)``. 행에는 ``per``(datetime)·``known_date``(``YYYY-MM-DD`` 문자열) 열이 붙고 ``avail_date`` 는
+        datetime 이 된다. 뺀 수는 정기보고서가 없어 뺀 행 수다.
+
+    Raises:
+        ValueError: ``dates`` 가 비었거나 중복 없는 단조 증가가 아닐 때.
+    """
+    days = pd.DatetimeIndex(dates)
+    if len(days) == 0:
+        raise ValueError("dates 가 비었다")
+    if not days.is_monotonic_increasing or days.has_duplicates:
+        raise ValueError("dates 는 중복 없이 단조 증가해야 한다 — 다음 거래일을 잴 수 없다")
+    ea = ea.copy()
+    per = per.copy()
+    ea["avail_date"] = pd.to_datetime(ea["avail_date"])
+    ea["code"] = ea["code"].astype(str)
+    per["code"] = per["code"].astype(str)
+    per["per"] = pd.to_datetime(per["per"])
+    ea = ea.merge(per, on=["code", "period"], how="left")
+    late = (ea["period"].astype(str) >= periodic_required_from) & ea["per"].isna()
+    n_drop = int(late.sum())
+    ea = ea[~late].copy()
+    known = ea[["avail_date", "per"]].max(axis=1).to_numpy(dtype="datetime64[ns]")
+    i = days.searchsorted(known, side="right")
+    ok = (i < len(days)) & ~np.isnat(known)
+    ea = ea[ok].copy()
+    ea["known_date"] = days[i[ok]].strftime("%Y-%m-%d")
+    return ea, n_drop
+
+
 def yoy_strict_wide(ea: pd.DataFrame, per: pd.DataFrame, codes: Iterable[Any], dates: Sequence[Any], end: str, *,
                     tie_col: "str | None" = "period", periodic_required_from: str = PERIODIC_REQUIRED_FROM,
                     knowledge_next_day: bool = True, max_age_days: "int | None" = None) -> tuple[np.ndarray, dict[str, int]]:
@@ -69,24 +116,12 @@ def yoy_strict_wide(ea: pd.DataFrame, per: pd.DataFrame, codes: Iterable[Any], d
         raise ValueError("dates 는 중복 없이 단조 증가해야 한다 — 다음 거래일을 잴 수 없다")
     end_ts = pd.Timestamp(end)
     ea = ea.copy()
-    per = per.copy()
     ea["avail_date"] = pd.to_datetime(ea["avail_date"])
     ea["knowledge_date"] = pd.to_datetime(ea["knowledge_date"])
     assert ea["avail_date"].max() <= end_ts and ea["knowledge_date"].max() <= end_ts
     n_read = len(ea)
-    ea["code"] = ea["code"].astype(str)
-    per["code"] = per["code"].astype(str)
-    per["per"] = pd.to_datetime(per["per"])
-    assert per.empty or per["per"].max() <= end_ts
-    ea = ea.merge(per, on=["code", "period"], how="left")
-    late = (ea["period"].astype(str) >= periodic_required_from) & ea["per"].isna()
-    n_drop = int(late.sum())
-    ea = ea[~late].copy()
-    known = ea[["avail_date", "per"]].max(axis=1).to_numpy(dtype="datetime64[ns]")
-    i = days.searchsorted(known, side="right")
-    ok = (i < len(days)) & ~np.isnat(known)
-    ea = ea[ok].copy()
-    ea["known_date"] = days[i[ok]].strftime("%Y-%m-%d")
+    assert per.empty or pd.to_datetime(per["per"]).max() <= end_ts
+    ea, n_drop = asof_known_dates(ea, per, days, periodic_required_from=periodic_required_from)
     if knowledge_next_day:
         kn = days.searchsorted(ea["knowledge_date"].to_numpy(dtype="datetime64[ns]"), side="right")
         ea = ea[kn < len(days)].copy()

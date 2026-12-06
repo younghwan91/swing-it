@@ -295,6 +295,8 @@ def combined_signal(
     trading_dates: list[str],
     *,
     value_weight: float = 0.25,
+    avail_col: str = "avail_date",
+    tie_col: str | None = None,
     yoy: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """The validated tradeable signal: PEAD (YoY growth) ⊕ value (E/P), blended.
@@ -314,7 +316,18 @@ def combined_signal(
         value_weight: Weight on the E/P value leg (growth leg gets the rest).
             0.25 is the validated default — enough to lift regime persistence
             without diluting the growth signal's net Sharpe.
-        yoy: 이미 만든 ``earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates)``.
+        avail_col: First-usable-date column for both legs. The default
+            ``avail_date`` (filing deadline) is the published-figure path; it
+            breaks the repo's as-of rule for the ~18% of periodic reports filed
+            later. Pass ``"known_date"`` from
+            :func:`swing_it.features.earnings_asof.asof_known_dates` to use the
+            as-of rule instead (PEAD re-verification A3).
+        tie_col: Passed to :func:`earnings_yoy_panel` for the growth leg — the
+            column that picks between two quarters known the same day (``"period"``
+            = later quarter, the as-of path's rule). ``None`` keeps the old
+            unstable-sort behaviour.
+        yoy: 이미 만든 ``earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates,
+            avail_col=avail_col, tie_col=tie_col)``.
             ``sw-pead`` 처럼 호출자가 같은 패널을 이미 가지고 있으면 넘겨서 두 번 만들지 않는다.
             ``None`` 이면 여기서 만든다(기존 동작). 다른 입력으로 만든 패널을 넘기면 결과가 달라진다.
 
@@ -322,9 +335,10 @@ def combined_signal(
         Long ``code``/``date``/``signal`` DataFrame ready for ``pead_backtest``.
     """
     if yoy is None:
-        yoy = earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates)
+        yoy = earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates,
+                                 avail_col=avail_col, tie_col=tie_col)
     annual = earnings[earnings["period"].astype(str).str.endswith("Q4")]
-    ep = earnings_yield_panel(annual, market_cap)
+    ep = earnings_yield_panel(annual, market_cap, avail_col=avail_col)
     return blend_rank([yoy, ep], [1.0 - value_weight, value_weight], value_cols=["yoy", "ep"])
 
 

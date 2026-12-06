@@ -896,6 +896,22 @@ find = "    if worst > actual_atol:"
 replace = "    if False:"
 
 [[mutation]]
+id = "staggered-entry-lag-default-flipped"
+why = "기본 진입 지연이 바뀌면 발표 수치 경로(신호일 종가 진입)가 조용히 바뀐다 — 재검증은 스위치로만 켠다(REVERIFY_PREREG A1)"
+guards = ["tests/test_reverify_switches.py::test_entry_lag_default_is_the_published_engine_path"]
+file = "src/swing_it/strategies/pead.py"
+find = "    entry_lag: int = 0,"
+replace = "    entry_lag: int = 1,"
+
+[[mutation]]
+id = "market-proxy-adv-default-flipped"
+why = "시장 대용치 ADV 기본 정의가 바뀌면 regime·hedge 판정 숫자가 조용히 바뀐다 — 재검증은 스위치로만 켠다(REVERIFY_PREREG M9)"
+guards = ["tests/test_reverify_switches.py::test_market_proxy_default_keeps_the_same_day_adv"]
+file = "src/swing_it/strategies/hedge.py"
+find = "    adv_exclude_today: bool = False,"
+replace = "    adv_exclude_today: bool = True,"
+
+[[mutation]]
 id = "price-adjust-rebuild-on-readonly-session"
 why = "운영 DAG 의 --rebuild-db 가 읽기 전용 세션으로 열리면 daily_bars_adjusted 재계산이 매일 실패한다"
 guards = ["tests/test_storage.py::test_price_adjust_rebuild_db_opens_a_writable_session"]
