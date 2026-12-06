@@ -43,8 +43,8 @@
 | M11–M15, L15 | 핫패스 성능·메모리 | P3 | 여러 곳 | `features/fundamentals.py:45-69`, `price_adjust.py:732`, `storage.py:750,829,931` 외 | `AUDIT_MASTER.md` §2 표, `perf` 커밋은 결과 동일 확인 | [#27](https://github.com/younghwan91/swing-it/issues/27) | 열림 |
 | L10 | `.gitignore` 보강 | P3 | 위생 | `.gitignore` | `.env.*`·`settings.local.json`·`graphify-out/`·`*.pkl` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 열림 |
 | L12 | `numpy`·`optuna` 미선언 | P3 | 의존성 | `pyproject.toml` | `numpy>=1.24`, extra `bo` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 열림 |
-| L7 | `KR_QUANT_DB` 접두 일치 | P3 | 설정 | `src/swing_it/storage.py:53` | PR 7 의 `swing_it.settings` 로 옮기며 정확히 일치 | — (PR 7 뒤) | 대기 |
-| L11 | 형제 레포 `.env` 직접 파싱 | P2 | 보안 위생 | `src/swing_it/news/judge.py:1459-1470` | 환경 변수만 받고 없으면 멈춤, settings 로 | — (PR 7 뒤) | 대기 |
+| L7 | `KR_QUANT_DB` 접두 일치 | P3 | 설정 | `src/swing_it/storage.py:53` | #30 의 `swing_it.settings` 로 옮기며 정확히 일치 | — (#30 뒤) | 대기 |
+| L11 | 형제 레포 `.env` 직접 파싱 | P2 | 보안 위생 | `src/swing_it/news/judge.py:1459-1470` | 환경 변수만 받고 없으면 멈춤, settings 로 | — (#30 뒤) | 대기 |
 | L13 | `NAVER_SUPPLY_COLS` 참조 0 | P3 | 정리 | `src/swing_it/storage.py:648` | 문서용 상수로 유지하거나 docstring 으로(선택) | — | 선택 |
 | L14 | 문서 드리프트 잔여 | P3 | 문서 | `docs/alpha-research.md` §5, `.gitignore:13` | §5 트리에 `book/`·`pipeline/`·`news/`, 린트 표에 (j)(k)(l), 주석의 스크립트 이름 | — (`.gitignore` 는 [#28](https://github.com/younghwan91/swing-it/issues/28)) | 열림 |
 
@@ -89,11 +89,11 @@ A1·A2 의 코드 위치는 krx-quant-core 라 그 레포의 릴리스와 핀(`=
    린트 (g) 에 `daily_bars` 로 시총을 만드는 패턴을 더한다. 주식수 조회(L4)도 같은 헬퍼로 모은다.
 2. **DB 세션 정책.** 기본 읽기 전용 + `connect_timeout`(M2). 쓰기는 `ARCHITECTURE.md` §6 의 세 경로만 `readonly=False` 로 연다.
    다음 단계로 `statement_timeout` 을 설정값으로 둔다(`scripts/compare_price_adjust.py` 가 이미 건다).
-3. **설정 채택 (PR 7 뒤).** `swing_it.settings` 가 머지되면 `KR_QUANT_DB`(L7), `ANTHROPIC_API_KEY`(L11), `SWING_DART_DBS`,
+3. **설정 채택 (#30 뒤).** `swing_it.settings` 가 머지되면 `KR_QUANT_DB`(L7), `ANTHROPIC_API_KEY`(L11), `SWING_DART_DBS`,
    HTTP 타임아웃·재시도 상수(judge·labelset)를 그쪽에서 읽게 옮긴다. 운영 마운트가 import 하는 `storage`·`price_adjust`·`pipeline.checks`
    에 무거운 import 를 더하지 않는 제약은 그대로다.
 4. **타입 검사 강화 (#18 뒤).** mypy 잡이 들어오면 처음엔 느슨하게 시작해 `pipeline/`·`storage.py`·`book/` 순으로 모듈별
-   `disallow_untyped_defs` 를 켠다. #16 이 넣은 힌트가 기반이다. PR 7 의 TypedDict 스키마로 `dict` 반환값을 좁힌다.
+   `disallow_untyped_defs` 를 켠다. #16 이 넣은 힌트가 기반이다. #30 의 TypedDict 스키마로 `dict` 반환값을 좁힌다.
 5. **조정가 판 관리.** `daily_bars_adjusted` 에 판 식별자(커밋·실행 시각)나 실행 원장을 남기고, 사라진 행을 지운다
    (`price_adjust.py.md` P1·P2). quant-airflow 스키마 변경이라 그쪽에 요청한다.
 6. **주문 실행.** [`docs/execution/DESIGN.md`](docs/execution/DESIGN.md)는 설계뿐이고 구현이 없다. 설계 결론대로 범위는
@@ -105,7 +105,7 @@ A1·A2 의 코드 위치는 krx-quant-core 라 그 레포의 릴리스와 핀(`=
 | PR | 범위 |
 |---|---|
 | [#18](https://github.com/younghwan91/swing-it/pull/18) `ci/workflows-and-quality-gates` | CI 권한·동시성·타임아웃, mypy 타입 검사 잡, pre-commit |
-| PR 7 `refactor/typed-configs-and-schemas` | 환경 변수용 중앙 `swing_it.settings` 데이터클래스와 HTTP 정책 상수, TypedDict 스키마 |
+| [#30](https://github.com/younghwan91/swing-it/pull/30) `refactor/typed-configs-and-schemas` | 환경 변수용 중앙 `swing_it.settings` 데이터클래스와 HTTP 정책 상수, TypedDict 스키마 |
 
 ## 완료됨
 
