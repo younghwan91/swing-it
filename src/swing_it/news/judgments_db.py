@@ -399,7 +399,7 @@ def connect_db() -> Any:
     dsn = load_env_db()
     if not dsn or not dsn.startswith(("postgresql://", "postgres://")):
         raise RuntimeError("KR_QUANT_DB(Postgres DSN)가 없다 — 판정 원장은 quant-airflow DB 에만 있다")
-    return connect(dsn)
+    return connect(dsn, readonly=False)  # 판정 원장(judges·article_judgments)에 쓴다
 
 
 class UnmappedKeys(RuntimeError):
