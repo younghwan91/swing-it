@@ -176,13 +176,13 @@ news.labelset ──► news.prompt
 | 테이블 | 읽는 함수 | 비고 |
 |---|---|---|
 | `daily_bars_adjusted` | `storage.read_prices` | 수정주가. `volume` 은 조정 안 됨 → ADV 는 `trade_value`(백만원) |
-| `daily_bars` | `market_cap_asof[_bulk]`, `price_adjust.read_inputs`, `shares_backfill_pending` | **원 일봉이 아니다** — 내려받은 덩어리마다 기준이 다른 키움 수정주가(`price_adjust.py:5-9`). 2026-09-14~ 고가·저가·종가·거래량 애프터마켓 오염 |
+| `daily_bars` | `price_adjust.read_inputs`, `shares_backfill_pending` | **원 일봉이 아니다** — 내려받은 덩어리마다 기준이 다른 키움 수정주가(`price_adjust.py:5-9`). 2026-09-14~ 고가·저가·종가·거래량 애프터마켓 오염 |
 | `daily_bars_raw`, `corporate_actions` | `read_seam_sources`, `price_adjust.read_inputs` | 원주가(마지막 날은 19:00 스냅숏) · 이음매 검사. 원 종가는 `supply_demand.close` 가 먼저다 |
 | `earnings` | `read_earnings` | `knowledge_date` 버전. `avail_date` 는 마감일 고정값(미래정보 함정) |
 | `earnings_disclosures` | `read_periodic_filings` | `kind='periodic'` 접수일 |
-| `supply_demand` | `read_supply_demand`, `price_adjust`, `read_seam_sources` | 주체 열은 순매매 **수량**. NULL ≠ 0 |
+| `supply_demand` | `read_supply_demand`, `price_adjust`, `read_seam_sources`, `market_cap_asof[_bulk]` | 주체 열은 순매매 **수량**. NULL ≠ 0. `close` 는 원 종가(부호 붙음 → 절댓값) |
 | `naver_investor_trend`, `naver_research_reports` | `read_investor_trend`, `read_research_reports` | |
-| `shares_outstanding_history`, `backfill_markers` | `market_cap_asof*`, `price_adjust.read_shares` | `knowledge_date` as-of |
+| `shares_outstanding_history`, `backfill_markers` | `read_shares_outstanding`, `market_cap_asof*`, `price_adjust.read_shares` | `knowledge_date` as-of |
 | `delisted_stocks`, `stocks` | `_assert_*_has_delisted`, `news/pairs.load_stocks` | `stocks` 는 현재 스냅샷 |
 | `news_articles`, `news_company_feed*` | `news/pairs.py`, `judgments_db.key_map` | |
 | `judges`, `article_judgments` | `news/judgments_db.py` | **쓰기** 대상 |
@@ -192,7 +192,7 @@ news.labelset ──► news.prompt
 - `judges`·`article_judgments` INSERT: `news/judgments_db.py:147,160`.
 - SQLite 로컬 스키마 생성: `storage.init_db`.
 
-`storage.connect()` 는 Postgres 세션을 읽기 전용으로 걸지 않는다. 읽기만 하는 러너는 스스로 `con.set_session(readonly=True)` 를 건다.
+`storage.connect()` 는 Postgres 세션을 기본 읽기 전용(`set_session(readonly=True)`)으로 열고 `connect_timeout=settings.PG_CONNECT_TIMEOUT_S`(10초)를 건다. 위 두 Postgres 쓰기 경로만 `readonly=False` 를 명시한다(`price_adjust.main` 의 `--rebuild-db`, `judgments_db.connect_db`). 새 쓰기 경로는 `tests/test_storage.py::test_only_known_writers_open_a_writable_session` 의 목록에 올려야 통과한다.
 
 ### 외부 HTTP
 

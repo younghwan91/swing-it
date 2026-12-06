@@ -729,8 +729,10 @@ def rebuild_adjusted_table(con: Any, *, adjust_volume: bool = False) -> int:
     # 없으면 ADV 문턱을 다루는 코드가 그걸 알 방법이 없다.
     df = read_inputs_by_year(con)
     adjusted = adjust_prices(df, adjust_volume=adjust_volume, shares=read_shares(con))
-    records = list(adjusted[ADJUSTED_BAR_COLUMNS].itertuples(index=False, name=None))
-    return upsert_daily_bars_adjusted(con, records)
+    del df  # 입력 프레임은 더 안 쓴다 — 쓰기 동안 같이 살아 있을 이유가 없다.
+    # 570만 행을 튜플 리스트(1.5~2GB)로 만들지 않고 itertuples 를 그대로 흘려 보낸다 — 같은 튜플, 같은 순서.
+    sub = adjusted[ADJUSTED_BAR_COLUMNS]
+    return upsert_daily_bars_adjusted(con, sub.itertuples(index=False, name=None), n=len(sub))
 
 
 def main() -> int:
@@ -746,7 +748,8 @@ def main() -> int:
                     help="진단만 하지 않고 daily_bars_adjusted 테이블을 전체 재계산해 upsert")
     args = ap.parse_args()
     from swing_it.storage import connect, db_default
-    con = connect(args.db or db_default())
+    # --rebuild-db 만 daily_bars_adjusted 에 쓴다(운영 DAG daily/weekly_price_adjust·daily_finalize). 진단은 읽기 전용.
+    con = connect(args.db or db_default(), readonly=not args.rebuild_db)
 
     if args.rebuild_db:
         n = rebuild_adjusted_table(con)

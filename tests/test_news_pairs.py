@@ -169,3 +169,23 @@ def test_parse_days_range_and_list_restricted_to_trading_days() -> None:
     trading = [PREV, DAY, NEXT]
     assert parse_days("2025-09-02..2025-09-10", trading) == [DAY, NEXT]
     assert parse_days("2025-09-03,2025-09-06", trading) == [NEXT]
+
+
+def test_main_refuses_first_day_without_previous_trading_day(monkeypatch, tmp_path) -> None:
+    """#26 L9: 첫 날 앞에 거래일이 없으면 trading[-1] 로 감기지 않고 인자 오류로 멈춘다."""
+    import pytest
+
+    import swing_it.storage as storage
+    from swing_it.news import pairs
+
+    monkeypatch.setattr(storage, "load_env_db", lambda: "")
+    monkeypatch.setattr(storage, "connect", lambda *a, **k: object())
+    monkeypatch.setattr(pairs, "load_prices_by_day", lambda con, lo, hi: ([PREV, DAY, NEXT], {}))
+
+    def reached(*a, **k):
+        raise AssertionError("should have stopped before loading coverage")
+
+    monkeypatch.setattr(pairs, "load_coverage", reached)
+    with pytest.raises(SystemExit) as exc:
+        pairs.main(["--days", "2025-09-01..2025-09-02", "--out", str(tmp_path / "p.jsonl"), "--db", "x"])
+    assert exc.value.code == 2   # argparse error

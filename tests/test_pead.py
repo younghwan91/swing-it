@@ -133,6 +133,27 @@ def test_recommend_holdings_returns_top_mid_large_names():
     assert ((book["cap_rank"] > 10) & (book["cap_rank"] <= 40)).all()  # mid-large tier only
 
 
+def test_recommend_holdings_ignores_shares_after_asof():
+    """과거 asof 의 시총 띠는 그날까지의 주식수로 정한다 — 그 뒤 스냅숏이 들어오면 안 된다(감사 M8)."""
+    from swing_it.features.fundamentals import earnings_yoy_panel
+    from swing_it.strategies.pead import recommend_holdings
+    prices, earnings, dates = _synthetic(n_codes=60)
+    panel = earnings_yoy_panel(earnings, dates)
+    codes = sorted(prices["code"].unique())
+    early = pd.DataFrame({"code": codes, "date": dates[0],
+                          "shares_outstanding": [(i + 1) * 1000 for i in range(len(codes))]})
+    # asof 뒤(dates[300])에 가장 작은 10종목의 주식수가 크게 는다. 쓰면 이 10종목이 시총 1~10위로 올라가 띠가 통째로 밀린다.
+    late = pd.DataFrame({"code": codes[:10], "date": dates[300], "shares_outstanding": [10**9] * 10})
+    kw = dict(top_n=5, adv_floor=0, cap_rank=(10, 40), asof=dates[200])
+    book = recommend_holdings(prices, panel, pd.concat([early, late], ignore_index=True), **kw)
+    assert len(book) == 5
+    assert book.equals(recommend_holdings(prices, panel, early, **kw))  # asof 뒤 행은 없는 것과 같다
+    # 예전 동작(전체 이력의 마지막 값)을 흉내 내면 책이 달라진다 — 이 시험이 차이를 잡을 수 있다는 확인.
+    leaked = early.copy()
+    leaked.loc[leaked["code"].isin(codes[:10]), "shares_outstanding"] = 10**9
+    assert set(book["code"]) != set(recommend_holdings(prices, panel, leaked, **kw)["code"])
+
+
 def test_staggered_cap_tier_restricts_universe():
     from swing_it.features.fundamentals import earnings_yoy_panel
     prices, earnings, dates = _synthetic(n_codes=60)

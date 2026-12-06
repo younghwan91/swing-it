@@ -573,6 +573,30 @@ find = "        if table != PRICE_TABLE and _codes(PRICE_TABLE):"
 replace = "        if False:"
 
 [[mutation]]
+id = "pg-session-left-writable"
+why = "set_session 이 빠지면 읽기만 하는 러너가 공유 운영 DB 에 쓰기 가능한 세션을 들고 돈다 — 실수 한 줄이 운영 표를 바꾼다"
+guards = ["tests/test_storage.py::test_connect_postgres_is_readonly_by_default_with_timeout"]
+file = "src/swing_it/storage.py"
+find = "        con.set_session(readonly=readonly)\n"
+replace = ""
+
+[[mutation]]
+id = "pg-connect-default-writable"
+why = "기본값이 쓰기 가능이면 readonly 를 안 적은 모든 호출이 운영 DB 쓰기 세션이 된다"
+guards = ["tests/test_storage.py::test_connect_postgres_is_readonly_by_default_with_timeout"]
+file = "src/swing_it/storage.py"
+find = "def connect(db_path: str | Path | None = None, *, readonly: bool = True) -> Any:"
+replace = "def connect(db_path: str | Path | None = None, *, readonly: bool = False) -> Any:"
+
+[[mutation]]
+id = "pg-connect-without-timeout"
+why = "connect_timeout 이 없으면 DB 가 응답하지 않을 때 무인 실행(운영 DAG·모의매매 크론)이 무한정 멈춘다"
+guards = ["tests/test_storage.py::test_connect_postgres_is_readonly_by_default_with_timeout"]
+file = "src/swing_it/storage.py"
+find = "        con = psycopg2.connect(db_path, connect_timeout=PG_CONNECT_TIMEOUT_S)\n"
+replace = "        con = psycopg2.connect(db_path)\n"
+
+[[mutation]]
 id = "panels-take-a-bad-close"
 why = "0·NaN 종가가 지나가면 수익이 inf·NaN 이 되어 아래 단계에서 조용히 빠진다"
 guards = ["tests/test_pipeline_checks.py::test_violation_is_refused"]
@@ -587,6 +611,89 @@ guards = ["tests/test_check_guardrails.py::test_rule_k_requires_end_on_read_pric
 file = "scripts/check_guardrails.py"
 find = "    if any(names.name(n) == \"read_prices\" and not any(k.arg == \"end\" for k in n.keywords)"
 replace = "    if False and any(names.name(n) == \"read_prices\" and not any(k.arg == \"end\" for k in n.keywords)"
+
+[[mutation]]
+id = "lint-raw-earnings-rule-dead"
+why = "earnings 를 정문 밖에서 읽어도 CI 가 모르면 정정공시 버전이 중복 행으로 새어나온다"
+guards = ["tests/test_check_guardrails.py::test_rule_d_catches_raw_earnings_reads"]
+file = "scripts/check_guardrails.py"
+find = "        for i in _sql_read_lines(p, _RAW_EARNINGS):"
+replace = "        for i in ():"
+
+[[mutation]]
+id = "lint-raw-price-rule-dead"
+why = "가격 표를 정문 밖에서 읽으면 폐지 종목이 조용히 빠져도 검증 스택이 못 잡는다"
+guards = ["tests/test_check_guardrails.py::test_rule_g_catches_raw_price_reads"]
+file = "scripts/check_guardrails.py"
+find = "        for i in _sql_read_lines(p, _RAW_PRICES):"
+replace = "        for i in ():"
+
+[[mutation]]
+id = "lint-raw-read-single-line-only"
+why = "SELECT 와 FROM 이 다른 줄에 있는 SQL 을 못 보던 예전 구멍이 돌아온다"
+guards = ["tests/test_check_guardrails.py::test_rule_d_catches_raw_earnings_reads",
+          "tests/test_check_guardrails.py::test_rule_g_catches_raw_price_reads"]
+file = "scripts/check_guardrails.py"
+find = 'r"\bSELECT\b[\s\S]*?"'
+replace = 'r"\bSELECT\b.*?"'
+
+[[mutation]]
+id = "lint-raw-read-ignores-join"
+why = "JOIN 으로 붙인 가격·실적 표를 못 본다"
+guards = ["tests/test_check_guardrails.py::test_rule_d_catches_raw_earnings_reads",
+          "tests/test_check_guardrails.py::test_rule_g_catches_raw_price_reads"]
+file = "scripts/check_guardrails.py"
+find = '_SQL_FROM = r"\b(?:FROM|JOIN)\s+"'
+replace = '_SQL_FROM = r"\bFROM\s+"'
+
+[[mutation]]
+id = "lint-raw-price-tables-narrow"
+why = "daily_bars_raw·daily_bars_adj_v2 를 정문 없이 읽어도 통과한다"
+guards = ["tests/test_check_guardrails.py::test_rule_g_catches_raw_price_reads"]
+file = "scripts/check_guardrails.py"
+find = '_RAW_PRICES = _sql_read_patterns(r"daily_bars\w*")'
+replace = '_RAW_PRICES = _sql_read_patterns(r"daily_bars(?:_adjusted)?\b")'
+
+[[mutation]]
+id = "lint-raw-read-flags-docstrings"
+why = "독스트링 산문까지 걸면 규칙이 소음이 되어 아무도 안 본다"
+guards = ["tests/test_check_guardrails.py::test_rule_d_g_ignore_prose_and_writes"]
+file = "scripts/check_guardrails.py"
+find = "            prose.add(id(n.value))"
+replace = "            pass"
+
+[[mutation]]
+id = "lint-raw-price-not-in-main"
+why = "규칙 함수가 살아 있어도 main() 이 안 부르면 CI 는 초록이다"
+guards = ["tests/test_check_guardrails.py::test_main_is_wired_to_rules_d_f_g_h"]
+file = "scripts/check_guardrails.py"
+find = "    violations += check_no_raw_price_select()\n"
+replace = ""
+
+[[mutation]]
+id = "lint-shared-harness-rule-dead"
+why = "게이트가 자체 배터리를 짜면 음성대조·비용 2배 중 빠진 게 드러나지 않는다"
+guards = ["tests/test_check_guardrails.py::test_rule_f_catches_a_gate_with_its_own_battery"]
+file = "scripts/check_guardrails.py"
+find = "        if _USES_HARNESS.search(p.read_text(encoding=\"utf-8\")):"
+replace = "        if True:"
+
+[[mutation]]
+id = "lint-orphan-verdict-rule-dead"
+why = "러너 없는 판정이 재현 불가를 선언하지 않고 남는다"
+guards = ["tests/test_check_guardrails.py::test_rule_h_catches_an_unregistered_verdict",
+          "tests/test_check_guardrails.py::test_rule_h_catches_a_registered_verdict_whose_runner_is_gone"]
+file = "scripts/check_guardrails.py"
+find = "        if _IRREPRODUCIBLE_MARKER in verdict.read_text(encoding=\"utf-8\"):"
+replace = "        if True:"
+
+[[mutation]]
+id = "lint-orphan-verdict-runner-unchecked"
+why = "러너 파일을 지워도 등록만 남아 있으면 판정이 코드 없이 선다"
+guards = ["tests/test_check_guardrails.py::test_rule_h_catches_a_registered_verdict_whose_runner_is_gone"]
+file = "scripts/check_guardrails.py"
+find = "        if runner and (EXPERIMENTS / runner).exists():"
+replace = "        if runner:"
 
 [[mutation]]
 id = "periodic-required-from-back-to-2019q1"
@@ -771,3 +878,11 @@ guards = ["tests/test_pipeline_checks.py::test_attribution_can_be_true_to_itself
 file = "src/swing_it/pipeline/checks.py"
 find = "    if worst > actual_atol:"
 replace = "    if False:"
+
+[[mutation]]
+id = "price-adjust-rebuild-on-readonly-session"
+why = "운영 DAG 의 --rebuild-db 가 읽기 전용 세션으로 열리면 daily_bars_adjusted 재계산이 매일 실패한다"
+guards = ["tests/test_storage.py::test_price_adjust_rebuild_db_opens_a_writable_session"]
+file = "src/swing_it/price_adjust.py"
+find = "    con = connect(args.db or db_default(), readonly=not args.rebuild_db)\n"
+replace = "    con = connect(args.db or db_default())\n"
