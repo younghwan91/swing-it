@@ -88,6 +88,9 @@ docs/                    # alpha-research.md · GUARDRAILS.md · PIPELINE.md · 
 uv run --extra dev pytest -q                  # 네트워크·DB 불요
 uv run --extra dev ruff check src/ tests/ research/ scripts/ examples/
 uv run python scripts/check_guardrails.py     # 경계·판정·정문·하버스·신원 규율 검사 (CI 단계)
+uvx pre-commit install                        # 커밋 전 훅 설치 (ruff·YAML·TOML·비밀키·큰 파일·가드레일 린트)
+uvx pre-commit run --all-files                # 훅 전체 실행 (CI pre-commit 잡과 같음)
+uv run --extra dev --with mypy==2.4.1 mypy    # 타입 검사 (CI typecheck 잡, 설정은 pyproject [tool.mypy])
 uv run python scripts/make_hero.py            # 첫 화면 그림 재생성 → docs/images/hero-{light,dark}.png
 ```
 
