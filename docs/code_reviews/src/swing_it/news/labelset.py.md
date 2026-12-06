@@ -161,6 +161,12 @@ sample.jsonl + teacher.jsonl ──┬─ rules_label ────────�
 
 ## 6. 발견 사항 요약
 
+> **#25 반영(2026-12, 줄 번호는 반영 전 기준):** #1 실패 행에 사유(`error`: `schema:`·`api:`)를 적고, `api:` 행만 재개 때 다시 묻는다.
+> `schema:` 는 다시 묻지 않는다(best-of-n 방지). 사유 없는 옛 None 행은 `--retry-unknown` 일 때만 다시 묻는다(기본은 기록된 숫자 재현).
+> #2 `acc_all_<필드>`·`failed` 열(실패 = 오답) 추가. #3 비재시도 HTTP 오류는 `raise_for_status` 로 멈춘다.
+> #4 기본 경로 = Message Batches(`BatchJudge` 제출·폴링 재사용, 생성 재시도 없음), system `cache_control` 블록, 동기는 `--sync`(경고).
+> #5 교사 `error` 행은 재개 때 다시 묻는다.
+
 | # | 심각도 | `path:line` | 내용 | 제안 |
 |---|---|---|---|---|
 | 1 | Medium | `src/swing_it/news/labelset.py:268-273` | 판정 실패(None, 파싱 실패 또는 비재시도 4xx 로 빈 응답)를 runs 파일에 쓰고 재개 때 완료로 쳐서 다시 시도하지 않는다. | None 행은 재개 대상에 넣거나 오류 사유를 따로 기록. |
