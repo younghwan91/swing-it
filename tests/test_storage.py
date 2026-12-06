@@ -7,20 +7,148 @@ themselves — see quant-airflow/collectors/storage.py.
 
 from __future__ import annotations
 
+import ast
+import sys
+import types
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 
+from swing_it.settings import PG_CONNECT_TIMEOUT_S
 from swing_it.storage import connect, market_cap_asof
+
+REPO = Path(__file__).resolve().parents[1]
+_DSN = "postgresql://user:pw@localhost:5432/swing_it"
 
 
 def test_connect_dispatches_postgres_dsn_to_psycopg2():
     """A postgresql:// path opens Postgres instead of sqlite — no real connection made."""
     fake_module = MagicMock()
     with patch.dict("sys.modules", {"psycopg2": fake_module}):
-        connect("postgresql://user:pw@localhost:5432/swing_it")
-    fake_module.connect.assert_called_once_with("postgresql://user:pw@localhost:5432/swing_it")
+        connect(_DSN)
+    fake_module.connect.assert_called_once_with(_DSN, connect_timeout=PG_CONNECT_TIMEOUT_S)
+
+
+class _FakePgCon:
+    """psycopg2 연결 흉내 — set_session 호출만 기록한다."""
+
+    def __init__(self) -> None:
+        self.sessions: list[dict] = []
+        self.closed = False
+
+    def set_session(self, **kwargs) -> None:
+        self.sessions.append(kwargs)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def fake_pg(monkeypatch):
+    """sys.modules 에 가짜 psycopg2 를 넣는다. 반환값 = [(dsn, connect kwargs, 연결)]."""
+    calls: list[tuple[str, dict, _FakePgCon]] = []
+
+    def _connect(dsn, **kwargs):
+        con = _FakePgCon()
+        calls.append((dsn, kwargs, con))
+        return con
+
+    mod = types.ModuleType("psycopg2")
+    mod.connect = _connect  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "psycopg2", mod)
+    return calls
+
+
+def test_connect_postgres_is_readonly_by_default_with_timeout(fake_pg):
+    """기본 호출은 공유 운영 DB 를 읽기 전용 세션으로 열고, 응답 없는 DB 에서 무한정 걸리지 않는다."""
+    con = connect(_DSN)
+    assert len(fake_pg) == 1
+    dsn, kwargs, made = fake_pg[0]
+    assert con is made
+    assert dsn == _DSN
+    assert kwargs == {"connect_timeout": PG_CONNECT_TIMEOUT_S}
+    assert PG_CONNECT_TIMEOUT_S > 0
+    assert made.sessions == [{"readonly": True}]
+
+
+def test_connect_postgres_readonly_false_opens_a_writable_session(fake_pg):
+    connect(_DSN, readonly=False)
+    _, kwargs, made = fake_pg[0]
+    assert kwargs == {"connect_timeout": PG_CONNECT_TIMEOUT_S}
+    assert made.sessions == [{"readonly": False}]
+
+
+def test_connect_sqlite_ignores_readonly_and_stays_writable(tmp_path, fake_pg):
+    """sqlite 로컬 파일은 init_db 가 스키마를 써야 하므로 readonly 와 무관하게 쓰기 가능하다."""
+    con = connect(tmp_path / "r.db")
+    con.execute("INSERT INTO stocks(code, name) VALUES ('000001', 'a')")
+    con.commit()
+    assert fake_pg == []
+
+
+def test_price_adjust_rebuild_db_opens_a_writable_session(fake_pg, monkeypatch):
+    """운영 DAG(daily/weekly_price_adjust·daily_finalize)의 `python -m swing_it.price_adjust --rebuild-db --db <dsn>`."""
+    from swing_it import price_adjust
+
+    seen: list = []
+    monkeypatch.setattr(price_adjust, "rebuild_adjusted_table", lambda con: seen.append(con) or 0)
+    monkeypatch.setattr(sys, "argv", ["price_adjust", "--rebuild-db", "--db", _DSN])
+    assert price_adjust.main() == 0
+    _, _, made = fake_pg[0]
+    assert seen == [made]
+    assert made.sessions == [{"readonly": False}]
+
+
+class _Stop(Exception):
+    pass
+
+
+def test_price_adjust_diagnose_stays_readonly(fake_pg, monkeypatch):
+    from swing_it import price_adjust
+
+    def _stop(*a, **k):
+        raise _Stop
+
+    monkeypatch.setattr(price_adjust, "read_inputs", _stop)
+    monkeypatch.setattr(sys, "argv", ["price_adjust", "--db", _DSN])
+    with pytest.raises(_Stop):
+        price_adjust.main()
+    assert fake_pg[0][2].sessions == [{"readonly": True}]
+
+
+def test_judgments_db_connect_db_opens_a_writable_session(fake_pg, monkeypatch):
+    """판정 원장(judges·article_judgments) 쓰기 창구 — judge.py·import_legacy.py 가 이 연결로 쓴다."""
+    from swing_it.news.judgments_db import connect_db
+
+    monkeypatch.setenv("KR_QUANT_DB", _DSN)
+    con = connect_db()
+    assert con is fake_pg[0][2]
+    assert con.sessions == [{"readonly": False}]
+
+
+#: 쓰기 세션을 여는 것이 허용된 파일. 새 쓰기 경로는 여기 이름을 올리면서 검토를 받는다.
+_KNOWN_WRITERS = {"src/swing_it/news/judgments_db.py", "src/swing_it/price_adjust.py"}
+
+
+def test_only_known_writers_open_a_writable_session():
+    """connect(..., readonly=<True 상수가 아닌 값>) 은 알려진 쓰기 경로에만 있다."""
+    found: set[str] = set()
+    for root in ("src", "scripts", "research", "examples"):
+        for path in sorted((REPO / root).rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func
+                name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+                if name != "connect":
+                    continue
+                for kw in node.keywords:
+                    if kw.arg == "readonly" and not (isinstance(kw.value, ast.Constant) and kw.value.value is True):
+                        found.add(path.relative_to(REPO).as_posix())
+    assert found == _KNOWN_WRITERS
 
 
 def _insert_bar(con, code, date, close):

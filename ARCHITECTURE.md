@@ -192,7 +192,7 @@ news.labelset ──► news.prompt
 - `judges`·`article_judgments` INSERT: `news/judgments_db.py:147,160`.
 - SQLite 로컬 스키마 생성: `storage.init_db`.
 
-`storage.connect()` 는 Postgres 세션을 읽기 전용으로 걸지 않는다. 읽기만 하는 러너는 스스로 `con.set_session(readonly=True)` 를 건다.
+`storage.connect()` 는 Postgres 세션을 기본 읽기 전용(`set_session(readonly=True)`)으로 열고 `connect_timeout=settings.PG_CONNECT_TIMEOUT_S`(10초)를 건다. 위 두 Postgres 쓰기 경로만 `readonly=False` 를 명시한다(`price_adjust.main` 의 `--rebuild-db`, `judgments_db.connect_db`). 새 쓰기 경로는 `tests/test_storage.py::test_only_known_writers_open_a_writable_session` 의 목록에 올려야 통과한다.
 
 ### 외부 HTTP
 
