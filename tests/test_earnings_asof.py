@@ -105,3 +105,60 @@ def test_all_versions_until_drops_rows_after_ceiling_in_sql(con):
 def test_until_requires_all_versions(con):
     with pytest.raises(ValueError):
         read_earnings(con, until="2026-05-15")
+
+
+def test_sqlite_keeps_migrated_rows_with_null_knowledge_date(tmp_path):
+    """#26 L1: 마이그레이션이 붙인 knowledge_date 는 옛 행에서 NULL 이다. Postgres 의 DISTINCT ON 은
+    그 행을 남기는데 sqlite 의 ``= MAX(...)`` 는 ``NULL = NULL`` 이 참이 아니라 키를 통째로 버렸다."""
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE earnings (code TEXT, period TEXT, avail_date TEXT, netinc REAL, "
+                "PRIMARY KEY (code, period))")
+    old.execute("INSERT INTO earnings VALUES ('000020', '2025Q4', '2026-03-31', 7.0)")
+    old.commit()
+    old.close()
+
+    con = connect(path)                       # knowledge_date 열이 NULL 로 붙는다
+    cols = ("code", "period", "netinc")
+    df = read_earnings(con, cols=cols)
+    assert list(df["netinc"]) == [7.0]
+    # asof 상한은 두 백엔드 모두 NULL 버전을 뺀다(NULL <= x 는 참이 아니다).
+    assert read_earnings(con, asof="2026-06-01", cols=cols).empty
+    con.close()
+
+
+def test_sqlite_ranks_null_knowledge_date_like_postgres_distinct_on(monkeypatch):
+    """#26 L1: sqlite 분기는 Postgres 의 ``ORDER BY ... knowledge_date DESC``(NULLS FIRST 기본) 를 흉내 낸다.
+
+    두 백엔드의 실제 스키마(PK 에 knowledge_date)에서는 NULL 과 날짜 버전이 섞일 수 없지만, 섞여도 같은 행을
+    고르도록 고정한다. Postgres 쪽 정렬을 바꾸면(NULLS LAST 등) 이 시험이 sqlite 분기도 고치라고 알린다.
+    """
+    import sqlite3
+
+    import pandas as pd
+
+    c = sqlite3.connect(":memory:")           # 일부러 PK·NOT NULL 없는 표
+    c.execute("CREATE TABLE earnings (code TEXT, period TEXT, avail_date TEXT, knowledge_date TEXT, netinc REAL)")
+    c.executemany("INSERT INTO earnings VALUES (?,?,?,?,?)", [
+        ("A", "2025Q4", "2026-03-31", None, 1.0),
+        ("A", "2025Q4", "2026-03-31", "2026-03-31", 2.0),
+        ("A", "2025Q4", "2026-03-31", "2026-05-01", 3.0),
+    ])
+    cols = ("code", "period", "netinc")
+    assert list(read_earnings(c, cols=cols)["netinc"]) == [1.0]               # NULLS FIRST
+    assert list(read_earnings(c, asof="2026-04-01", cols=cols)["netinc"]) == [2.0]
+    assert list(read_earnings(c, asof="2026-06-01", cols=cols)["netinc"]) == [3.0]
+    c.close()
+
+    seen = []
+
+    def capture(sql, con, params=None):
+        seen.append(sql)
+        return pd.DataFrame()
+
+    monkeypatch.setattr(pd, "read_sql_query", capture)
+    read_earnings(object(), cols=cols)       # sqlite3.Connection 이 아니면 Postgres 분기
+    assert "ORDER BY code, period, knowledge_date DESC" in seen[0]
+    assert "NULLS" not in seen[0]            # Postgres 기본 = DESC NULLS FIRST

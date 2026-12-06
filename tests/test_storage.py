@@ -176,6 +176,20 @@ def test_read_supply_demand_window_scopes_the_delisted_expectation(tmp_path):
     con.close()
 
 
+def test_read_supply_demand_default_cols_pass_the_delisted_guards(tmp_path):
+    """#26 L2: 기본 열에 키움 전용 ``individual`` 이 있어 ``read_supply_demand(con)`` 이 늘 터졌다."""
+    from swing_it.storage import read_supply_demand
+
+    con = connect(tmp_path / "t.db")
+    _supply_schema(con)
+    _insert_supply(con, "900010", "2026-01-05", None, 3.0, 4.0, "naver")   # 폐지분(individual NULL)
+    _insert_supply(con, "005930", "2026-01-05", 1.0, 2.0, 3.0, "kiwoom")
+    df = read_supply_demand(con)
+    assert list(df.columns) == ["code", "date", "foreign_", "institution"]
+    assert set(df["code"]) == {"900010", "005930"}
+    con.close()
+
+
 
 def test_market_cap_asof_bulk_date_filter_matches_per_row(tmp_path):
     """요청 날짜만 읽는 bulk 가 정의(행별 market_cap_asof)와 행마다 같은가 — 여러 날짜·0주·결측."""
