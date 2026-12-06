@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pandas as pd
@@ -73,7 +74,8 @@ def read_dart(paths: "list[str] | None" = None, *, start: "str | None" = None,
     for path in paths or dart_db_paths():
         if not Path(path).exists():
             continue
-        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as con:
+        # `with sqlite3.connect(...)` 는 트랜잭션만 끝내고 연결은 열어 둔다 — closing 으로 닫는다(#26 L5).
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con:
             frames.append(pd.read_sql_query(
                 "SELECT rcept_no, rcept_dt, code, report_nm, material_type, is_correction "
                 "FROM disclosures", con))
