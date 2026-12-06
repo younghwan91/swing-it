@@ -24,7 +24,8 @@ def main() -> int:
     con = connect(os.environ["KR_QUANT_DB"])
     con.set_session(readonly=True, autocommit=True)
     con.cursor().execute("set statement_timeout='180s'")
-    df = read_prices(con, cols=("code", "date", "volume", "source", "close_src"), table=L.V2, require_delisted=False)
+    df = read_prices(con, cols=("code", "date", "volume", "source", "close_src"), table=L.V2, require_delisted=False,
+                     end=L.DATA_END)
     df["date"] = pd.to_datetime(df["date"])
     df = df[(df.date >= "2007-11-01") & (df.date <= L.DATA_END) & df.code.map(L.is_common) & (df.close_src != "pre_listing")]
     names = L.load_names(con)
