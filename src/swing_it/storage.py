@@ -378,9 +378,10 @@ def _upsert(
     con: Any,
     table: str,
     cols: list[str],
-    records: list[tuple],
+    records: Iterable[tuple],
     *,
     pk_cols: tuple[str, ...] = ("code", "date"),
+    n: int | None = None,
 ) -> int:
     """Upsert ``records`` into ``table`` — ``execute_values`` on Postgres, ``INSERT OR REPLACE`` on sqlite.
 
@@ -388,8 +389,11 @@ def _upsert(
         con: Open connection (sqlite3 or psycopg2). Committed on success.
         table: Target table name (module constant, not user input).
         cols: Column names, in the order of each record tuple.
-        records: Row tuples to write.
+        records: Row tuples to write. A list, or — with ``n`` — any iterable, so a
+            570만 행 재구축이 튜플 리스트(1.5~2GB)를 통째로 만들지 않고 흘려 보낼 수 있다.
         pk_cols: Conflict key for the Postgres ``ON CONFLICT`` clause.
+        n: Number of rows ``records`` yields. ``None`` = materialize ``records`` as a
+            list and count it (the old behaviour).
 
     Returns:
         Number of records written (0 when ``records`` is empty).
@@ -397,7 +401,10 @@ def _upsert(
     Raises:
         Exception: Any Postgres driver error is re-raised after ``con.rollback()``.
     """
-    if not records:
+    if n is None:
+        rows = records if isinstance(records, list) else list(records)
+        records, n = rows, len(rows)
+    if n == 0:
         return 0
     if _is_pg(con):
         # psycopg2 의 executemany 는 행마다 INSERT 문을 한 번씩 왕복시킨다 —
@@ -426,7 +433,7 @@ def _upsert(
         sql = f"INSERT OR REPLACE INTO {table}({','.join(cols)}) VALUES({placeholders})"
         con.executemany(sql, records)
     con.commit()
-    return len(records)
+    return n
 
 
 # 조정가 테이블은 원본의 source 를 그대로 실어 나른다 — 백테스트가 읽는 건 이쪽이라,
@@ -434,17 +441,19 @@ def _upsert(
 ADJUSTED_BAR_COLUMNS: list[str] = [*DAILY_BAR_COLUMNS, "source"]
 
 
-def upsert_daily_bars_adjusted(con: Any, records: list[tuple]) -> int:
+def upsert_daily_bars_adjusted(con: Any, records: Iterable[tuple], *, n: int | None = None) -> int:
     """Insert/replace daily_bars_adjusted rows (tuples ordered by ADJUSTED_BAR_COLUMNS).
 
     Args:
         con: Open connection (sqlite3 or psycopg2).
-        records: Row tuples ordered by :data:`ADJUSTED_BAR_COLUMNS`.
+        records: Row tuples ordered by :data:`ADJUSTED_BAR_COLUMNS` — a list, or any
+            iterable when ``n`` is given (see :func:`_upsert`).
+        n: Number of rows ``records`` yields; ``None`` = count a materialized list.
 
     Returns:
         Number of rows written.
     """
-    return _upsert(con, "daily_bars_adjusted", ADJUSTED_BAR_COLUMNS, records)
+    return _upsert(con, "daily_bars_adjusted", ADJUSTED_BAR_COLUMNS, records, n=n)
 
 
 _EARNINGS_READ_COLS = (
@@ -767,7 +776,7 @@ def _assert_supply_has_delisted(con: Any, df: pd.DataFrame, *, start: str | None
         return  # 그 구간에 폐지 종목 수급이 아예 없다 — 요구할 수 없다.
     if "code" not in getattr(df, "columns", []):
         return  # code 를 안 뽑았으면 검사할 수단이 없다.
-    if not (expected & set(df["code"].astype(str))):
+    if not (expected & set(df["code"].drop_duplicates().astype(str))):
         raise AssertionError(
             f"{SUPPLY_TABLE} 조회 구간에 폐지 종목 수급 {len(expected)}개가 있는데 "
             f"결과엔 하나도 없다 — stocks(현재 상장 마스터) 조인이나 "
@@ -846,7 +855,7 @@ def _assert_table_has_delisted(con: Any, df: pd.DataFrame, *, table: str, date_c
     expected = _fetch_codes(con, sql, params)
     if not expected or "code" not in getattr(df, "columns", []):
         return
-    if not (expected & set(df["code"].astype(str))):
+    if not (expected & set(df["code"].drop_duplicates().astype(str))):
         raise AssertionError(
             f"{table} 조회 구간에 폐지 종목 {len(expected)}개가 있는데 결과엔 하나도 없다 — "
             "유니버스를 좁히는 조건이 걸렸다(생존편향). 의도한 것이면 require_delisted=False 로 명시하라.")
@@ -948,7 +957,7 @@ def _assert_universe_has_delisted(con: Any, df: pd.DataFrame, *, table: str, end
             f"code 를 뽑지 않아 폐지 종목 포함을 볼 수 없다({table}). cols 에 code 를 넣거나 "
             f"read_prices(require_delisted=False) 로 명시하라."
         )
-    if not (delisted & set(df["code"].astype(str).unique())):
+    if not (delisted & set(df["code"].drop_duplicates().astype(str))):
         raise AssertionError(
             f"{table} 에 상장폐지 종목 {len(delisted)}개가 있는데 로딩된 유니버스에 하나도 없다 — "
             f"생존편향이 들어간다. 유니버스를 좁히는 WHERE 를 걷어내거나, "

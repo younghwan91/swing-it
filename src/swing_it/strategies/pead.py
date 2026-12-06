@@ -381,8 +381,9 @@ def main() -> int:
     yoy = earnings_yoy_panel(ea.dropna(subset=["yoy"]), dates)
     # Pure PEAD (--no-value) needs only earnings + prices; the value blend adds a
     # market-cap (shares) dependency for marginal benefit on the long-only form.
+    # 위에서 만든 YoY 패널을 넘긴다 — combined_signal 이 같은 입력으로 같은 패널을 한 번 더 만들던 자리다.
     sig = None if args.no_value else combined_signal(
-        ea, market_cap_panel(raw_close, shares), dates, value_weight=args.value_weight)
+        ea, market_cap_panel(raw_close, shares), dates, value_weight=args.value_weight, yoy=yoy)
     if args.staggered and not args.market_neutral:
         _, s = staggered_backtest(
             prices, yoy, signal_panel=sig, horizon=args.horizon, step=args.step,

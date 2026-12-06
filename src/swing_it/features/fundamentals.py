@@ -177,6 +177,9 @@ def earnings_yoy_panel(
         return out
 
     bounds = [dates.min()] + [e for e in events if dates.min() < e <= dates.max()]
+    # 두 부분집합은 구간과 무관하다 — 구간마다 불리언 인덱싱으로 다시 복사하지 않고 한 번만 만든다.
+    plain_rows = ea[plain]
+    versioned_rows = ea[~plain]
     frames = []
     for i, lo in enumerate(bounds):
         hi = bounds[i + 1] if i + 1 < len(bounds) else None
@@ -188,11 +191,10 @@ def earnings_yoy_panel(
         # 시점으로 거르면 구간 *안에서* 공시되는 최신 분기까지 잘려나간다 — 정정 하나가
         # 무관한 과거 날짜의 값을 바꿔버린다(실측으로 잡음). 그래서 평범한 행은 전부
         # 넘기고 날짜별 게이팅은 아래 merge_asof 에 맡긴다.
-        versioned = ea[~plain]
-        versioned = versioned[versioned["_know"] <= seg.iloc[0]]
+        versioned = versioned_rows[versioned_rows["_know"] <= seg.iloc[0]]
         if not versioned.empty:
             versioned = versioned.sort_values("_know").drop_duplicates(subset=keys, keep="last")
-        known = pd.concat([ea[plain], versioned], ignore_index=True)
+        known = pd.concat([plain_rows, versioned], ignore_index=True)
         seg = seg.reset_index(drop=True)
         if known.empty:
             # 아직 아무 공시도 모르는 구간. 행을 빼면 안 된다 — 기본 경로는 첫 공시
@@ -293,6 +295,7 @@ def combined_signal(
     trading_dates: list[str],
     *,
     value_weight: float = 0.25,
+    yoy: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """The validated tradeable signal: PEAD (YoY growth) ⊕ value (E/P), blended.
 
@@ -311,11 +314,15 @@ def combined_signal(
         value_weight: Weight on the E/P value leg (growth leg gets the rest).
             0.25 is the validated default — enough to lift regime persistence
             without diluting the growth signal's net Sharpe.
+        yoy: 이미 만든 ``earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates)``.
+            ``sw-pead`` 처럼 호출자가 같은 패널을 이미 가지고 있으면 넘겨서 두 번 만들지 않는다.
+            ``None`` 이면 여기서 만든다(기존 동작). 다른 입력으로 만든 패널을 넘기면 결과가 달라진다.
 
     Returns:
         Long ``code``/``date``/``signal`` DataFrame ready for ``pead_backtest``.
     """
-    yoy = earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates)
+    if yoy is None:
+        yoy = earnings_yoy_panel(earnings.dropna(subset=["yoy"]), trading_dates)
     annual = earnings[earnings["period"].astype(str).str.endswith("Q4")]
     ep = earnings_yield_panel(annual, market_cap)
     return blend_rank([yoy, ep], [1.0 - value_weight, value_weight], value_cols=["yoy", "ep"])
