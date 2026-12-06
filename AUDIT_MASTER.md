@@ -23,7 +23,7 @@ Medium 일부(H 와 같은 파일의 `market_cap_asof` as-of, `hedge` ADV 선행
 | H1 | High | `src/swing_it/strategies/pead.py:199-215, :317` | 버그 | `sw-pead` 시총 = **수정주가** 종가 × 그 시점 주식수 → 분할 이전 시총이 분할 비율만큼 작다 |
 | H2 | High | `src/swing_it/strategies/pead.py:305` | 데이터 오염 | `sw-pead` 가 `end=` 없이 읽어 2026-09-14~ 애프터마켓 오염 종가·거래대금을 쓴다 |
 | H3 | High | `src/swing_it/news/judge.py:90` | 비용 | 판정 캐시 경로가 현재 디렉토리 상대경로 → 다른 위치에서 실행하면 이미 판정한 쌍을 다시 제출·과금 |
-| M1 | Medium | `src/swing_it/storage.py:816-820, :891-918` | 선행 정보 | `market_cap_asof[_bulk]` 가 `knowledge_date` 를 무시, 동률 날짜에서 임의 버전 선택 |
+| M1 | Medium | `src/swing_it/storage.py:807-833, :883-918` | 버그·선행 정보 | `market_cap_asof[_bulk]` 가 키움 수정주가(`daily_bars`) 종가를 원 종가로 쓰고, 주식수 `knowledge_date` 를 무시 |
 | M2 | Medium | `src/swing_it/storage.py:250-264` | 보안·운영 | `connect()` 가 Postgres 세션을 읽기 전용으로 걸지 않고 `connect_timeout` 도 없다 |
 | M3 | Medium | `src/swing_it/news/labelset.py:65-79, :268` | 오류 처리 | 4xx 응답을 "파싱 실패" 행으로 기록하고 다시 시도하지 않아 평가 지표가 조용히 줄어든다 |
 | M4 | Medium | `src/swing_it/news/labelset.py:65-69, :128-134` | 정책 | 동기 `/v1/messages` 루프, `system` 에 `cache_control` 없음 (뉴스 LLM 규칙: 배치·캐싱 의무) |
@@ -67,26 +67,28 @@ Medium 일부(H 와 같은 파일의 `market_cap_asof` as-of, `hedge` ADV 선행
 - 수정주가는 분할 이전 가격을 분할 비율로 나눠 둔 값이다. 그런데 그 시점 주식수는 분할 전 숫자다.
 - 그래서 1:5 분할 종목은 분할 이전 모든 날의 시총이 1/5 로 나온다.
 - 이 시총이 `combined_signal` 의 E/P 분모다. 따라서 `sw-pead` 가치 가중(기본값, `--no-value` 아닐 때)의 순위가 분할 종목에서 틀어진다.
-- 레포의 정문 규약(`storage.market_cap_asof`: `daily_bars` 원 종가 × as-of 주식수, 정정 G21-1 "시총 = 원 종가 × 그 시점 주식수")과도 어긋난다.
-- 함께 고칠 것: 주식수 ≤ 0 행이 그대로 곱해져 시총 0이 되고, E/P 가 inf 가 된다. `market_cap_asof` 는 이 행을 결측으로 떨어뜨린다.
+- 정정 G21-1 의 규약 "시총 = 원 종가 × 그 시점 주식수"와 어긋난다.
+- **`daily_bars` 도 원 종가가 아니다.** 키움 수정주가를 여러 번 내려받아 이어 붙인 표다(`price_adjust.py:5-9`).
+  원 종가는 `supply_demand.close`(확정치, 네이버 폐지 백필 행 포함)다. 그래서 고칠 때는 정문 `read_supply_demand` 로 읽는다.
+- 함께 고칠 것: 주식수나 종가가 0 이하인 행도 그대로 곱해진다. 그러면 시총이 0 이 되어 E/P 가 inf 가 된다. 이런 행은 결측으로 떨어뜨린다.
 
 ```diff
 @@ def market_cap_panel(prices, shares):
 -    mc["market_cap"] = mc["close"] * mc["shares"]
-+    # 주식수 0 이하는 결측(storage.market_cap_asof 와 같은 규약) — 0 시총은 E/P 분모에서 inf 가 된다.
-+    mc["market_cap"] = mc["close"] * mc["shares"].where(mc["shares"] > 0)
-@@ def main(argv=None):
--    sig = None if args.no_value else combined_signal(
--        ea, market_cap_panel(prices, shares), dates, value_weight=args.value_weight)
-+    # 시총 = 원 종가(daily_bars) × 그 시점 주식수. 수정주가 종가를 쓰면 분할 이전 시총이 분할 비율만큼 작아진다.
-+    sig = None
++    # 종가·주식수 0 이하는 결측이다(0 은 "미보고") — 0 시총은 E/P 분모에서 inf 가 된다.
++    mc["market_cap"] = (mc["close"] * mc["shares"]).where((mc["close"] > 0) & (mc["shares"] > 0))
+@@ def main():
++    raw_close = None
 +    if not args.no_value:
-+        raw = read_prices(con, cols=("code", "date", "close"), table="daily_bars", end=args.end)
-+        raw = raw[raw["code"].isin(codes)]
-+        raw["date"] = raw["date"].astype(str)
-+        sig = combined_signal(ea, market_cap_panel(raw, shares), dates, value_weight=args.value_weight)
++        raw_close = read_supply_demand(con, cols=("code", "date", "close"), end=args.end)
++        raw_close = raw_close[raw_close["code"].isin(codes)].copy()
++        raw_close["date"] = raw_close["date"].astype(str)
+     con.close()
+@@
+     sig = None if args.no_value else combined_signal(
+-        ea, market_cap_panel(prices, shares), dates, value_weight=args.value_weight)
++        ea, market_cap_panel(raw_close, shares), dates, value_weight=args.value_weight)
 ```
-(연결을 닫는 `con.close()` 는 원 종가를 읽은 뒤로 옮긴다.)
 
 ### H2 — `sw-pead` 가 애프터마켓 오염 구간을 읽는다 · High
 `src/swing_it/strategies/pead.py:305`
@@ -126,8 +128,11 @@ contrarian_retail 은 판정이 끝난 러너라 결과를 바꾸지 않으려�
 
 ### Medium
 
-**M1 `market_cap_asof[_bulk]` 의 as-of** — `src/swing_it/storage.py:816-820`, `:891-918`
+**M1 `market_cap_asof[_bulk]` 의 종가와 as-of** — `src/swing_it/storage.py:807-833`, `:883-918`
 
+- 종가를 `daily_bars` 에서 읽는다. 그런데 `daily_bars` 는 원 종가가 아니라 내려받은 덩어리마다 기준이 다른 키움 수정주가다(`price_adjust.py:5-9`).
+  예: docstring 의 118000 2026-03-25 는 `daily_bars.close=2410`, `supply_demand.close=241` 이다.
+  그래서 덩어리를 받은 뒤 기업행동이 있었던 날의 시총이 그 배수만큼 틀린다. 원 종가는 `supply_demand.close` 다(DB 로 커버리지 확인 필요).
 - 주식수를 `date <= d` 로만 고르고 `knowledge_date` 를 보지 않는다.
 - Postgres 표는 (code, date) 에 여러 버전을 담는다(`price_adjust.read_shares:552-571` 가 `knowledge_date` 로 정렬한다).
 - 그래서 `ORDER BY date DESC LIMIT 1` 이 동률에서 임의의 버전을 돌려준다. 그 버전이 `d` 뒤에 알게 된 정정일 수도 있다.

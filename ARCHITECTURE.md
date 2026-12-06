@@ -169,8 +169,8 @@ news.labelset ──► news.prompt
 | 테이블 | 읽는 함수 | 비고 |
 |---|---|---|
 | `daily_bars_adjusted` | `storage.read_prices` | 수정주가. `volume` 은 조정 안 됨 → ADV 는 `trade_value`(백만원) |
-| `daily_bars` | `market_cap_asof[_bulk]`, `price_adjust.read_inputs`, `shares_backfill_pending` | 원 일봉. 2026-09-14~ 고가·저가·종가·거래량 애프터마켓 오염 |
-| `daily_bars_raw`, `corporate_actions` | `read_seam_sources`, `price_adjust.read_inputs` | 이음매 검사 |
+| `daily_bars` | `market_cap_asof[_bulk]`, `price_adjust.read_inputs`, `shares_backfill_pending` | **원 일봉이 아니다** — 내려받은 덩어리마다 기준이 다른 키움 수정주가(`price_adjust.py:5-9`). 2026-09-14~ 고가·저가·종가·거래량 애프터마켓 오염 |
+| `daily_bars_raw`, `corporate_actions` | `read_seam_sources`, `price_adjust.read_inputs` | 원주가(마지막 날은 19:00 스냅숏) · 이음매 검사. 원 종가는 `supply_demand.close` 가 먼저다 |
 | `earnings` | `read_earnings` | `knowledge_date` 버전. `avail_date` 는 마감일 고정값(미래정보 함정) |
 | `earnings_disclosures` | `read_periodic_filings` | `kind='periodic'` 접수일 |
 | `supply_demand` | `read_supply_demand`, `price_adjust`, `read_seam_sources` | 주체 열은 순매매 **수량**. NULL ≠ 0 |
