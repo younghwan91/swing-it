@@ -161,7 +161,7 @@ def assert_point_in_time(
     *,
     min_disappear_frac: float = 0.01,
     min_span_dates: int = 250,
-) -> dict:
+) -> SurvivorshipReport:
     """명백한 생존필터면 RAISE 하는 strict 스멜 게이트(옵션·비-기본).
 
     다년(≥ ``min_span_dates`` 날짜) 구간에서 **단 한 종목도 (거의) 사라지지 않으면**

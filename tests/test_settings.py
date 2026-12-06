@@ -6,6 +6,7 @@ HTTP 정책의 기대값은 리팩터 전 호출 지점에 박혀 있던 리터�
 from __future__ import annotations
 
 import dataclasses
+import math
 import os
 
 import numpy as np
@@ -191,7 +192,7 @@ def test_judge_create_policy_matches_the_old_literals():
 def test_labelset_policy_matches_the_old_literals():
     # 옛 _post: range(4); timeout=180; (429, 500, 502, 503, 529); time.sleep(5 * (attempt + 1)); attempt == 3 에서 포기
     assert LABELSET_HTTP == HttpPolicy(
-        timeout_s=180, max_attempts=4, backoff_base_s=5, backoff_max_s=None, backoff_factor=2.0,
+        timeout_s=180, max_attempts=4, backoff_base_s=5, backoff_max_s=math.inf, backoff_factor=2.0,
         backoff="linear", retry_statuses=(429, 500, 502, 503, 529),
     )
     assert type(LABELSET_HTTP.timeout_s) is int and type(LABELSET_HTTP.backoff_base_s) is int

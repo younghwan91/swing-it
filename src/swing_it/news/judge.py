@@ -62,7 +62,7 @@ import random
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -301,7 +301,7 @@ def system_text(params: dict) -> str:
     return "".join(b["text"] for b in system if b.get("type") == "text")
 
 
-def request_input_hash(req: dict) -> str:
+def request_input_hash(req: Mapping[str, Any]) -> str:
     """(model, 평문 system, user) 해시 — 캐싱 블록이든 평문이든 같은 값(기존 캐시 행과 호환).
 
     Args:
@@ -359,7 +359,7 @@ def cache_row_valid(row: dict, pair: dict, model: str, addendum: str | None = No
     return pair_input_hash(legacy, model, addendum) == current
 
 
-def _chars(req: dict) -> int:
+def _chars(req: Mapping[str, Any]) -> int:
     """요청 입력의 글자수(평문 system + 메시지 내용).
 
     Args:
@@ -372,7 +372,7 @@ def _chars(req: dict) -> int:
     return len(system_text(p)) + sum(len(m["content"]) for m in p["messages"])
 
 
-def _cached_system(req: dict) -> bool:
+def _cached_system(req: Mapping[str, Any]) -> bool:
     """요청이 system 을 ``cache_control`` 블록으로 보내는지.
 
     Args:
@@ -402,7 +402,7 @@ def prices_for(model: str) -> tuple[float, float]:
 
 
 def estimate_cost(
-    requests: list[dict], chars_per_token: float, output_tokens: int, cache_hit_rate: float = 1.0
+    requests: Sequence[Mapping[str, Any]], chars_per_token: float, output_tokens: int, cache_hit_rate: float = 1.0
 ) -> CostEstimate:
     """**추정** 비용(배치 할인 포함). 실제 과금은 :func:`usage_cost` 로 결과의 usage 에서 잰다.
 
@@ -695,7 +695,7 @@ class BatchJudge:
         """
         return any(cache_row_valid(r, pair, self.model, self.addendum) for r in rows.get(pair["key"], []))
 
-    def _estimate(self, requests: list[dict]) -> CostEstimate:
+    def _estimate(self, requests: Sequence[Mapping[str, Any]]) -> CostEstimate:
         """이 판정기 설정으로 :func:`estimate_cost`.
 
         Args:
@@ -795,7 +795,7 @@ class BatchJudge:
             delay = min(delay * JUDGE_HTTP.backoff_factor, JUDGE_HTTP.backoff_max_s)
         raise AssertionError("unreachable")
 
-    def count_tokens(self, req: dict) -> int:
+    def count_tokens(self, req: Mapping[str, Any]) -> int:
         """요청 입력 토큰 수를 무료 ``count_tokens`` 엔드포인트로 잰다(``--calibrate``).
 
         Args:
@@ -818,7 +818,7 @@ class BatchJudge:
         """생성된 배치 id 를 바로 남기는 로그 ``<run>.batches.log``."""
         return self._sibling(".batches.log")
 
-    def submit(self, requests: list[dict], keys: dict[str, str], chunk: int) -> str:
+    def submit(self, requests: Sequence[Mapping[str, Any]], keys: dict[str, str], chunk: int) -> str:
         """Create one batch. Exactly one POST: a create is billable, so it is never retried.
 
         A 5xx or transport error leaves it unknown whether the batch exists: the
@@ -1404,7 +1404,7 @@ class BatchJudge:
             SubmitUncertain: 배치 생성 여부를 모를 때.
         """
         submitted = {b["chunk"] for b in self._load_state()["batches"]}
-        remaining: list[tuple[int, list[str], list[dict]]] = []
+        remaining: list[tuple[int, list[str], list[BatchRequest]]] = []
         for i, chunk_keys in enumerate(run["chunks"]):
             if i in submitted:
                 continue

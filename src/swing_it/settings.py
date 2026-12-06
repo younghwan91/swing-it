@@ -14,6 +14,7 @@ pre-registered experiments (``docs/GUARDRAILS.md``) and stay next to the code th
 See ``docs/design/typed-config.md``.
 """
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -82,7 +83,7 @@ class HttpPolicy:
         timeout_s: Per-request timeout passed to httpx (seconds).
         max_attempts: Total tries including the first one.
         backoff_base_s: First wait (``exponential``) or the wait unit (``linear``: ``base * n`` before try ``n + 1``).
-        backoff_max_s: Cap on the wait (``exponential``); ``None`` when the site has none.
+        backoff_max_s: Cap on the wait (``exponential``); ``math.inf`` when the site has none.
         backoff_factor: Multiplier between waits (``exponential`` only).
         backoff: ``"exponential"`` (``wait = min(wait * factor, max)``) or ``"linear"``.
         retry_statuses: Status codes that are retried; anything else returns or raises at once.
@@ -91,7 +92,7 @@ class HttpPolicy:
     timeout_s: float
     max_attempts: int
     backoff_base_s: float
-    backoff_max_s: float | None = None
+    backoff_max_s: float = math.inf
     backoff_factor: float = 2.0
     backoff: Literal["exponential", "linear"] = "exponential"
     retry_statuses: tuple[int, ...] = RETRYABLE_STATUSES
