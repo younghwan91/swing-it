@@ -1,0 +1,82 @@
+{
+ "always_on": {
+  "n": 104,
+  "ann_ret": 0.04852369856563694,
+  "ann_vol": 0.09447744682487619,
+  "sharpe": 0.5160880524370561,
+  "mdd": -0.12703237949698576,
+  "nw_t": 1.713628532318618
+ },
+ "switched": {
+  "n": 104,
+  "ann_ret": 0.01348008256346998,
+  "ann_vol": 0.08500816701179995,
+  "sharpe": 0.1593418876279071,
+  "mdd": -0.14580980348326367,
+  "nw_t": 0.5343443286338615
+ },
+ "duty_on": 0.6538461538461539,
+ "n_switches": 26,
+ "mdd_delta": -0.018777423986277908,
+ "mdd_pct": 0.27184466019417475,
+ "mdd_null_med": -0.12703237949698576,
+ "mdd_null_p90": -0.08782895716597204,
+ "shp_act": 0.1593418876279071,
+ "shp_pct": 0.1650485436893204,
+ "shp_null_med": 0.29510222235137346,
+ "shp_always": 0.5160880524370561,
+ "cost2x": {
+  "mdd_delta": -0.055793740776179046,
+  "mdd_pct": 0.3300970873786408,
+  "shp_act": 0.03858657685323983,
+  "shp_always": 0.5126293488585302,
+  "mdd_switch": -0.18282612027316492,
+  "mdd_null_p90": -0.11542199454486106,
+  "shp_null_med": 0.14382291193322297
+ },
+ "parts": {
+  "first_half": {
+   "months": 49,
+   "mdd_always": -0.12703237949698576,
+   "mdd_switch": -0.1291969768671254,
+   "mdd_delta": -0.0021645973701396315,
+   "shp_switch": 0.07312969201310061
+  },
+  "second_half": {
+   "months": 55,
+   "mdd_always": -0.06483383298372136,
+   "mdd_switch": -0.05524057777827063,
+   "mdd_delta": 0.009593255205450735,
+   "shp_switch": 0.38310168836802794
+  },
+  "explore": {
+   "months": 80,
+   "mdd_always": -0.12703237949698576,
+   "mdd_switch": -0.14580980348326367,
+   "mdd_delta": -0.018777423986277908,
+   "shp_switch": 0.17006830508634532
+  },
+  "held_out": {
+   "months": 24,
+   "mdd_always": -0.050241683708142415,
+   "mdd_switch": -0.050241683708142415,
+   "mdd_delta": 0.0,
+   "shp_switch": 0.08572029375048046
+  }
+ },
+ "bars": {
+  "1_null": false,
+  "2_vs_always": false,
+  "3_cost2x": false,
+  "4_halves_same_sign": false,
+  "5_heldout_same_sign": false,
+  "4_both_improve": false,
+  "5_both_improve": false
+ },
+ "book_first_month": "2017-03",
+ "book_last_month": "2026-07",
+ "price_first_date": "2016-09-05",
+ "price_last_date": "2026-08-26",
+ "earnings_rows_latest_version": 96602,
+ "earnings_rows_after_end": 2711
+}
