@@ -24,7 +24,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -82,7 +82,7 @@ class JudgeSpec:
         return (self.model, self.system_sha256, self.user_template, _canon(self.params))
 
 
-def _canon(params: dict) -> str:
+def _canon(params: Mapping[str, Any]) -> str:
     """params 를 비교 가능한 정규 JSON(키 정렬, 공백 없음)으로.
 
     Args:
@@ -137,7 +137,7 @@ V2_HAIKU55 = JudgeSpec(
 KNOWN_JUDGES = {s.judge: s for s in (V2R3_HAIKU55, V2_HAIKU55)}
 
 
-def spec_for_request(model: str, system: str, params: dict) -> JudgeSpec:
+def spec_for_request(model: str, system: str, params: Mapping[str, Any]) -> JudgeSpec:
     """요청 정의(모델·평문 system·파라미터) → 등록된 judge. 없으면 새 이름을 정해 등록하라고 실패한다.
 
     Args:

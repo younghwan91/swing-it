@@ -58,12 +58,11 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import os
 import random
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -83,9 +82,11 @@ from swing_it.news.prompt import (
     read_addendum,
     system_with_addendum,
 )
+from swing_it.settings import JUDGE_BATCH_CHUNK, JUDGE_CREATE_HTTP, JUDGE_HTTP, load_settings
 
 if TYPE_CHECKING:
     from swing_it.news.judgments_db import JudgeSpec
+    from swing_it.schemas import BatchRequest, BatchStateEntry, CostEstimate, JudgeRequestParams, UncertainSubmit
 
 API = "https://api.anthropic.com"
 REPO = Path(__file__).resolve().parents[3]
@@ -106,7 +107,7 @@ BATCH_DISCOUNT = 0.5
 CACHE_WRITE_MULT = 1.25
 CACHE_READ_MULT = 0.1
 MAX_ATTEMPTS = 3  # same as live score_article (_MAX_RETRIES + 1)
-CHUNK = 10_000  # requests per batch (API limit 100k / 256 MB)
+CHUNK = JUDGE_BATCH_CHUNK  # requests per batch (API limit 100k / 256 MB); swing_it.settings
 USAGE_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 
@@ -125,9 +126,9 @@ UNCERTAIN_SKEW = dt.timedelta(minutes=10)
 
 #: A 429 on a batch create is a rejection (nothing queued, nothing billed), so -- unlike a
 #: 5xx -- it is safe to retry: the concurrent-batch quota frees as earlier batches end.
-CREATE_429_DELAY = 60.0
-CREATE_429_MAX_DELAY = 600.0
-CREATE_429_RETRIES = 60
+CREATE_429_DELAY = JUDGE_CREATE_HTTP.backoff_base_s  # 60.0 s, doubling
+CREATE_429_MAX_DELAY = JUDGE_CREATE_HTTP.backoff_max_s  # 600.0 s
+CREATE_429_RETRIES = JUDGE_CREATE_HTTP.max_attempts - 1  # 60 retries after the first try
 
 #: Per-request `errored` results that say nothing about the pair: the request was
 #: rejected by the account, not judged (no credit, bad key, revoked permission).
@@ -189,7 +190,7 @@ def custom_id_of(key: str) -> str:
     return key.replace("|", "_")
 
 
-def build_request(pair: dict, model: str, addendum: str | None = None, cache_system: bool = True) -> dict:
+def build_request(pair: dict, model: str, addendum: str | None = None, cache_system: bool = True) -> BatchRequest:
     """한 쌍의 배치 요청. system = 운영 v2 ``_SYSTEM`` (+ ``"\\n\\n" + addendum``).
 
     ``cache_system`` 이면 system 을 ``cache_control: ephemeral`` 블록 하나로 보낸다 — 모델이 읽는 텍스트는
@@ -246,7 +247,7 @@ def check_model(model: str) -> None:
         raise ValueError(f"판정 모델은 {sorted(PRICES)} 만 쓴다, got {model!r}")
 
 
-def request_params(model: str) -> dict:
+def request_params(model: str) -> JudgeRequestParams:
     """모델 입력 외 판정 파라미터 — judge 정의(``judges.params``)의 일부.
 
     Args:
@@ -300,7 +301,7 @@ def system_text(params: dict) -> str:
     return "".join(b["text"] for b in system if b.get("type") == "text")
 
 
-def request_input_hash(req: dict) -> str:
+def request_input_hash(req: Mapping[str, Any]) -> str:
     """(model, 평문 system, user) 해시 — 캐싱 블록이든 평문이든 같은 값(기존 캐시 행과 호환).
 
     Args:
@@ -358,7 +359,7 @@ def cache_row_valid(row: dict, pair: dict, model: str, addendum: str | None = No
     return pair_input_hash(legacy, model, addendum) == current
 
 
-def _chars(req: dict) -> int:
+def _chars(req: Mapping[str, Any]) -> int:
     """요청 입력의 글자수(평문 system + 메시지 내용).
 
     Args:
@@ -371,7 +372,7 @@ def _chars(req: dict) -> int:
     return len(system_text(p)) + sum(len(m["content"]) for m in p["messages"])
 
 
-def _cached_system(req: dict) -> bool:
+def _cached_system(req: Mapping[str, Any]) -> bool:
     """요청이 system 을 ``cache_control`` 블록으로 보내는지.
 
     Args:
@@ -401,8 +402,8 @@ def prices_for(model: str) -> tuple[float, float]:
 
 
 def estimate_cost(
-    requests: list[dict], chars_per_token: float, output_tokens: int, cache_hit_rate: float = 1.0
-) -> dict:
+    requests: Sequence[Mapping[str, Any]], chars_per_token: float, output_tokens: int, cache_hit_rate: float = 1.0
+) -> CostEstimate:
     """**추정** 비용(배치 할인 포함). 실제 과금은 :func:`usage_cost` 로 결과의 usage 에서 잰다.
 
     입력 토큰 = 글자수 ÷ ``chars_per_token``. system 을 캐싱하는 요청이면 system 토큰을 따로 떼어,
@@ -694,7 +695,7 @@ class BatchJudge:
         """
         return any(cache_row_valid(r, pair, self.model, self.addendum) for r in rows.get(pair["key"], []))
 
-    def _estimate(self, requests: list[dict]) -> dict:
+    def _estimate(self, requests: Sequence[Mapping[str, Any]]) -> CostEstimate:
         """이 판정기 설정으로 :func:`estimate_cost`.
 
         Args:
@@ -783,18 +784,18 @@ class BatchJudge:
             httpx.HTTPStatusError: 재시도 뒤에도 오류 상태이거나 재시도 대상이 아닌 오류 상태일 때.
             RuntimeError: API 키가 없을 때.
         """
-        delay = 5.0
-        for attempt in range(6):
-            resp = self.client.request(method, url, headers=self._headers(), timeout=120.0, **kw)
-            if resp.status_code not in (429, 500, 502, 503, 529) or attempt == 5:
+        delay = JUDGE_HTTP.backoff_base_s
+        for attempt in range(JUDGE_HTTP.max_attempts):
+            resp = self.client.request(method, url, headers=self._headers(), timeout=JUDGE_HTTP.timeout_s, **kw)
+            if resp.status_code not in JUDGE_HTTP.retry_statuses or attempt == JUDGE_HTTP.max_attempts - 1:
                 resp.raise_for_status()
                 return resp
             self.log(f"HTTP {resp.status_code} on {method} {url} -- retry in {delay:.0f}s")
             self.sleep(delay)
-            delay = min(delay * 2, 300.0)
+            delay = min(delay * JUDGE_HTTP.backoff_factor, JUDGE_HTTP.backoff_max_s)
         raise AssertionError("unreachable")
 
-    def count_tokens(self, req: dict) -> int:
+    def count_tokens(self, req: Mapping[str, Any]) -> int:
         """요청 입력 토큰 수를 무료 ``count_tokens`` 엔드포인트로 잰다(``--calibrate``).
 
         Args:
@@ -817,7 +818,7 @@ class BatchJudge:
         """생성된 배치 id 를 바로 남기는 로그 ``<run>.batches.log``."""
         return self._sibling(".batches.log")
 
-    def submit(self, requests: list[dict], keys: dict[str, str], chunk: int) -> str:
+    def submit(self, requests: Sequence[Mapping[str, Any]], keys: dict[str, str], chunk: int) -> str:
         """Create one batch. Exactly one POST: a create is billable, so it is never retried.
 
         A 5xx or transport error leaves it unknown whether the batch exists: the
@@ -851,7 +852,7 @@ class BatchJudge:
                     "POST",
                     f"{API}/v1/messages/batches",
                     headers=self._headers(),
-                    timeout=120.0,
+                    timeout=JUDGE_CREATE_HTTP.timeout_s,
                     json={"requests": requests},
                 )
             except httpx.TransportError as exc:
@@ -928,7 +929,7 @@ class BatchJudge:
         Raises:
             SubmitUncertain: 항상 — 후보 배치 목록을 메시지에 담는다.
         """
-        entry = {
+        entry: UncertainSubmit = {
             "chunk": chunk,
             "requests": len(custom_ids),
             "attempted_at": attempted_at,
@@ -951,7 +952,7 @@ class BatchJudge:
         candidates = self._candidates(entry)
         raise SubmitUncertain(self._uncertain_message(entry, candidates))
 
-    def _candidates(self, entry: dict) -> list[str] | None:
+    def _candidates(self, entry: UncertainSubmit) -> list[str] | None:
         """Unknown recent batches that could be this create (None if listing failed).
 
         Args:
@@ -981,7 +982,7 @@ class BatchJudge:
                 out.append(b["id"])
         return out
 
-    def _uncertain_message(self, entry: dict, candidates: list[str] | None) -> str:
+    def _uncertain_message(self, entry: UncertainSubmit, candidates: list[str] | None) -> str:
         """:class:`SubmitUncertain` 메시지 — 무엇이 실패했고 어떻게 복구하는지.
 
         Args:
@@ -1073,7 +1074,7 @@ class BatchJudge:
             self.sleep(delay)
             delay = min(delay * 1.5, cap)
 
-    def collect(self, entry: dict) -> tuple[int, int]:
+    def collect(self, entry: BatchStateEntry) -> tuple[int, int]:
         """Poll one state entry to completion and write its results. -> (succeeded, failed).
 
         순서: 결과를 전부 메모리에 모은 뒤 **판정 원장(DB)에 먼저** 쓰고(``ledger`` 가 있으면), 그다음 JSONL
@@ -1403,7 +1404,7 @@ class BatchJudge:
             SubmitUncertain: 배치 생성 여부를 모를 때.
         """
         submitted = {b["chunk"] for b in self._load_state()["batches"]}
-        remaining: list[tuple[int, list[str], list[dict]]] = []
+        remaining: list[tuple[int, list[str], list[BatchRequest]]] = []
         for i, chunk_keys in enumerate(run["chunks"]):
             if i in submitted:
                 continue
@@ -1461,7 +1462,7 @@ def _api_key() -> str | None:
     Returns:
         API 키 또는 ``None``.
     """
-    if key := os.environ.get("ANTHROPIC_API_KEY"):
+    if key := load_settings().anthropic_api_key:
         return key
     env = REPO.parent / "quant-airflow" / ".env"
     if env.exists():

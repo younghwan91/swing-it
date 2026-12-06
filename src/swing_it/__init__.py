@@ -3,6 +3,8 @@
 Data collection lives in the quant-airflow repo (collectors/), not here.
 Layers:
     storage        — read-side schema helpers (connect, read_prices, market_cap_asof)
+    settings       — typed env-var settings and HTTP retry policies (read at call time)
+    schemas        — TypedDict shapes of dict-shaped I/O (annotations only)
     price_adjust   — 수정주가 재구성(daily_bars → daily_bars_adjusted)
     core_layers    — krx-quant-core 미배포 레이어 지연 import
     features/      — feature engineering (signal raw material)

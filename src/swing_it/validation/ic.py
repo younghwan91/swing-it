@@ -21,6 +21,8 @@ from swing_it.validation.keys import keyed_rng
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from swing_it.schemas import ICSummary
+
 IC_CLIP = (0.0, 0.10)
 MIN_NAMES = 20
 WINSOR = (0.01, 0.99)  # 날짜별 횡단면 분위
@@ -205,7 +207,7 @@ def quintile_excess(close: np.ndarray, adv: np.ndarray, cap: np.ndarray, sig: np
     return {"days": np.array(days, dtype=int), **{k: np.array(v) for k, v in out.items()}}
 
 
-def ic_summary(days: np.ndarray, ics: np.ndarray, h: int) -> dict[str, float]:
+def ic_summary(days: np.ndarray, ics: np.ndarray, h: int) -> ICSummary:
     """평균, Newey-West t(lag = h, 겹치는 라벨), 비겹침 ICIR(앞에서부터 h 거래일 이상 떨어진 날만, 평균/표준편차, 연환산 안 함).
 
     Args:

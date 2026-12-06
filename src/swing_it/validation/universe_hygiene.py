@@ -25,8 +25,13 @@ DB가 폐지수익을 갖고 있지 않으면, 여기서 "종목이 사라진다
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 import pandas as pd
+
+if TYPE_CHECKING:
+    from swing_it.schemas import IndexSummary, SurvivorshipReport
 
 
 def _to_presence(
@@ -67,7 +72,7 @@ def _to_presence(
     return np.isfinite(arr) & (arr > 0)
 
 
-def survivorship_report(codes: list, dates: list, presence_matrix_or_close: pd.DataFrame | np.ndarray) -> dict:
+def survivorship_report(codes: list, dates: list, presence_matrix_or_close: pd.DataFrame | np.ndarray) -> SurvivorshipReport:
     """code×date 패널의 생존편향 스멜을 리포트(판정 없음).
 
     Args:
@@ -118,7 +123,7 @@ def survivorship_report(codes: list, dates: list, presence_matrix_or_close: pd.D
     disappeared = ever & ~at_end
     n_disappear = int(disappeared.sum())
 
-    def _summ(v: np.ndarray) -> dict:
+    def _summ(v: np.ndarray) -> IndexSummary:
         """존재했던 종목만의 인덱스 요약.
 
         Args:
@@ -156,7 +161,7 @@ def assert_point_in_time(
     *,
     min_disappear_frac: float = 0.01,
     min_span_dates: int = 250,
-) -> dict:
+) -> SurvivorshipReport:
     """명백한 생존필터면 RAISE 하는 strict 스멜 게이트(옵션·비-기본).
 
     다년(≥ ``min_span_dates`` 날짜) 구간에서 **단 한 종목도 (거의) 사라지지 않으면**

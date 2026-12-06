@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import multiprocessing as mp
-import os
 import warnings
 from typing import TYPE_CHECKING, Any, Callable
+
+from swing_it.settings import load_settings
 
 if TYPE_CHECKING:
     from multiprocessing.pool import Pool
@@ -22,6 +23,6 @@ def fork_pool(workers: int, initializer: Callable[..., None], initargs: tuple[An
     Returns:
         ``fork`` 컨텍스트의 작업자 풀. ``with`` 로 닫는다.
     """
-    if "OMP_NUM_THREADS" not in os.environ:
+    if load_settings().omp_num_threads is None:  # presence only: an empty value does not warn
         warnings.warn("OMP_NUM_THREADS 가 없다 — 포크 작업자마다 스레드를 띄워 경합한다. 1 로 띄운다", RuntimeWarning, stacklevel=2)
     return mp.get_context("fork").Pool(workers, initializer=initializer, initargs=initargs)
