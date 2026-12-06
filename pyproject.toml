@@ -76,3 +76,23 @@ check_untyped_defs = false
 
 # 기준선에서 실패하는 모듈의 면제 목록이 여기 [[tool.mypy.overrides]] (ignore_errors = true) 로 붙는다.
 # 이 목록은 줄어들기만 한다 — 모듈을 고치면 빼고, 새 모듈을 넣지 않는다.
+[[tool.mypy.overrides]]
+# 2026-12-07 기준선(#18 첫 CI): 14개 모듈 57개 오류. 대부분 Optional 좁히기·numpy 스텁·dict 값 타입이다.
+# 줄어들기만 한다 — 모듈을 고치면 여기서 빼고, 새 모듈은 넣지 않는다(tests/test_ci_config.py).
+module = [
+    "swing_it.book.accounting",
+    "swing_it.book.context",
+    "swing_it.book.metrics",
+    "swing_it.book.nulls",
+    "swing_it.book.optimized",
+    "swing_it.book.parity",
+    "swing_it.book.seam",
+    "swing_it.diagnostics.r_distribution",
+    "swing_it.features.universe",
+    "swing_it.news.import_legacy",
+    "swing_it.news.labelset",
+    "swing_it.pipeline.gate",
+    "swing_it.price_adjust",
+    "swing_it.validation.optimization",
+]
+ignore_errors = true

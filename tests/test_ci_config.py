@@ -156,3 +156,34 @@ def test_typecheck_job_uses_pyproject_config():
     assert re.search(r"^\s+run:[ \t]*mypy[ \t]*$", job, re.MULTILINE), "typecheck 잡은 인자 없이 mypy 를 돌린다(설정은 pyproject)"
     cfg = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["mypy"]
     assert cfg["files"] == ["src/swing_it"]
+
+
+# mypy 면제 목록의 기준선(#18 첫 CI, 2026-12-07). 면제는 줄어들기만 한다 — 모듈을 고쳐 목록에서 빼면 여기서도 뺀다.
+MYPY_IGNORE_BASELINE = frozenset({
+    "swing_it.book.accounting",
+    "swing_it.book.context",
+    "swing_it.book.metrics",
+    "swing_it.book.nulls",
+    "swing_it.book.optimized",
+    "swing_it.book.parity",
+    "swing_it.book.seam",
+    "swing_it.diagnostics.r_distribution",
+    "swing_it.features.universe",
+    "swing_it.news.import_legacy",
+    "swing_it.news.labelset",
+    "swing_it.pipeline.gate",
+    "swing_it.price_adjust",
+    "swing_it.validation.optimization",
+})
+
+
+def test_mypy_ignore_list_only_shrinks():
+    cfg = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["mypy"]
+    ignored: set[str] = set()
+    for ov in cfg.get("overrides", []):
+        if ov.get("ignore_errors"):
+            mods = ov["module"]
+            ignored |= {mods} if isinstance(mods, str) else set(mods)
+    added = ignored - MYPY_IGNORE_BASELINE
+    assert not added, f"mypy 면제 목록에 새 모듈이 들어왔다(줄어들기만 해야 한다): {sorted(added)}"
+    assert not any(m.endswith("*") for m in ignored), "면제는 모듈 단위로만 — 와일드카드 금지"
