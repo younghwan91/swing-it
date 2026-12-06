@@ -24,6 +24,10 @@ performance tables and fitted weights — is kept out of this public repo; only 
 library and its tests live here.
 
 Pure Series in -> Series out (no DB), unit-testable.
+
+정정 (2026-12-07, 재검증 RV-1): 이 모듈로 만든 배포형 헤지 북의 always-on Sharpe 0.85 (regime_switch 판정)는
+재현되지 않는다 — 21일 격자 시작점에 따라 0.52~0.89 다. 또 ``daily_bars_adjusted`` 에는 ETF 069500·229200 의
+2016-09-05~08 행이 있다(위 "ETF 봉 없음"의 예외). 근거는 ``research/logs/pead_reverify/RESULTS.md`` 정정 RV-1.
 """
 
 from __future__ import annotations
