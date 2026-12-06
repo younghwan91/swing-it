@@ -42,6 +42,7 @@ def universe_market_return(
     adv_floor: float = 0.0,
     adv_window: int = 20,
     close_col: str = "close",
+    adv_exclude_today: bool = False,
 ) -> pd.Series:
     """Equal-weight daily return of the liquid universe — the market proxy.
 
@@ -54,6 +55,14 @@ def universe_market_return(
         adv_floor: Trailing-ADV floor (백만원); ``0`` = whole cross-section.
         adv_window: Trailing window for the ADV filter.
         close_col: Close column (abs'd — close may be signed).
+        adv_exclude_today: ``False`` (default) is the published-figure path: the
+            ADV that gates day t averages the ``adv_window`` rows **ending at t**,
+            so whether a name enters day t's mean depends on day t's own trade
+            value (which moves with day t's return). ``True`` shifts it one row,
+            averaging the rows before t — the engine's trailing definition
+            (``_trailing_adv`` excludes the current day). PEAD/hedge
+            re-verification M9 (``research/logs/survivorship_bias/REVERIFY_PREREG.md``).
+            The window still counts rows per code, not calendar trading days.
 
     Returns:
         Date-indexed Series of the equal-weight market daily return.
@@ -76,6 +85,8 @@ def universe_market_return(
         adv = (tv.groupby("code")["trade_value"].rolling(adv_window, min_periods=adv_window).mean()
                if len(tv) else tv["trade_value"].astype(float))
         tv["adv"] = adv.droplevel(0) if adv.index.nlevels > tv.index.nlevels else adv
+        if adv_exclude_today:
+            tv["adv"] = tv.groupby("code")["adv"].shift(1)
         df = df.merge(tv[["code", "date", "adv"]], on=["code", "date"], how="left")
         df = df[df["adv"] >= adv_floor]
 
