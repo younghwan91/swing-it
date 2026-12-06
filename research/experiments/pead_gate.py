@@ -22,6 +22,7 @@ import os
 import sys
 
 import numpy as np
+import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -40,14 +41,24 @@ from research.experiments.pead_refinement import (  # noqa: E402
 )
 
 
-def extract_trades(ctx, *, horizon, step, top_n, adv_floor):
-    """개별 트레이드 표본 추출: (진입일, 초과수익) — 매 리밸런스 × book 종목마다 하나."""
+def extract_trades(ctx, *, horizon, step, top_n, adv_floor, delisting_exit=False, detail=False):
+    """개별 트레이드 표본 추출: (진입일, 초과수익) — 매 리밸런스 × book 종목마다 하나.
+
+    ``delisting_exit`` (기본 끔 = 발표 규약): 끄면 청산일(t+step) 종가가 없는 종목은 벤치에서 조용히 빠지고
+    트레이드에서도 탈락한다(``if np.isfinite(r)``). 켜면 진입일 종가가 있고 청산일 종가가 없는 종목을 그때까지의
+    마지막 관측 종가로 청산한 것으로 본다 — 벤치와 트레이드 둘 다. ``staggered_tranche_backtest(delisting_exit=True)``
+    와 같은 규약이다(PEAD 재검증 A2, ``research/logs/survivorship_bias/REVERIFY_PREREG.md`` §3).
+
+    ``detail`` 이 참이면 세 번째 값으로 트레이드별 ``(종목 행, 진입 열 t, 벤치, 마지막 관측가 청산 여부)`` 배열을 덧붙인다
+    (검증 표본용). 거짓이면 반환은 예전과 같은 두 값이다.
+    """
     C, adv, sig_m, dates, nD = ctx["C"], ctx["adv"], ctx["sig_m"], ctx["dates"], ctx["nD"]
+    C_ff = pd.DataFrame(C).ffill(axis=1).to_numpy(float) if delisting_exit else None
 
     def eligible(t):
         return np.isfinite(sig_m[:, t]) & (adv[:, t] >= adv_floor)
 
-    ent, exc = [], []
+    ent, exc, rows = [], [], []
     for t in range(START_INDEX, nD - step - 1):
         if (t - START_INDEX) % step != 0:
             continue
@@ -56,6 +67,11 @@ def extract_trades(ctx, *, horizon, step, top_n, adv_floor):
         if uni.size < MIN_NAMES:
             continue
         ret = C[:, t + step] / C[:, t] - 1.0
+        gone = np.zeros(C.shape[0], bool)
+        if C_ff is not None:
+            # 진입일 종가는 있는데 청산일 종가가 없다 = 보유 중 폐지·청산일 정지. 마지막 관측 종가로 청산.
+            gone = np.isfinite(C[:, t]) & ~np.isfinite(C[:, t + step])
+            ret[gone] = C_ff[gone, t + step] / C[gone, t] - 1.0
         bench = float(np.nanmean(ret[uni]))
         bk = uni[np.argsort(-sig_m[uni, t])[:top_n]]
         for i in bk:
@@ -63,6 +79,10 @@ def extract_trades(ctx, *, horizon, step, top_n, adv_floor):
             if np.isfinite(r):
                 ent.append(str(dates[t])[:10])
                 exc.append(r - bench)
+                if detail:
+                    rows.append((int(i), int(t), bench, bool(gone[i])))
+    if detail:
+        return np.array(ent), np.array(exc, float), rows
     return np.array(ent), np.array(exc, float)
 
 

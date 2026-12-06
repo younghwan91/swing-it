@@ -27,3 +27,8 @@
 {"config": {"hold": 20, "stop": 0.05, "top_n": 3}, "fingerprint": "6f08d84eae2e92ec"}
 {"config": {"hold": 20, "stop": 0.07, "top_n": 3}, "fingerprint": "ba0930962c422fbf"}
 {"config": {"hold": 20, "stop": 0.1, "top_n": 3}, "fingerprint": "d3a8137de8bfaa08"}
+{"config": {"adv_floor": 20000.0, "delisting_exit": false, "earnings_asof": false, "entry_lag": 0, "horizon": 60, "step": 20, "top_n": 40}, "fingerprint": "9096006adb706836"}
+{"config": {"adv_floor": 20000.0, "delisting_exit": false, "earnings_asof": false, "entry_lag": 1, "horizon": 60, "step": 20, "top_n": 40}, "fingerprint": "3e4724fd3e7c0928"}
+{"config": {"adv_floor": 20000.0, "delisting_exit": true, "earnings_asof": false, "entry_lag": 0, "horizon": 60, "step": 20, "top_n": 40}, "fingerprint": "2635c93467346c12"}
+{"config": {"adv_floor": 20000.0, "delisting_exit": false, "earnings_asof": true, "entry_lag": 0, "horizon": 60, "step": 20, "top_n": 40}, "fingerprint": "5ba898779bc7f7dd"}
+{"config": {"adv_floor": 20000.0, "delisting_exit": true, "earnings_asof": true, "entry_lag": 1, "horizon": 60, "step": 20, "top_n": 40}, "fingerprint": "f5ad262716c6afe2"}
