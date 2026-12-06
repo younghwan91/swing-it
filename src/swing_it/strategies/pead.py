@@ -24,6 +24,7 @@ Pure DataFrame in → DataFrame out (no DB), so the backtest is unit-testable.
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from ..engine.metrics import summarize_periods
@@ -36,6 +37,15 @@ from ..engine.sim_crosssectional import rank_ic, rank_tilt_backtest, staggered_t
 _panel = panel_pivot
 _resolve_signal = resolve_signal
 _summarize = summarize_periods
+
+
+def _lag_columns(a: np.ndarray, lag: int) -> np.ndarray:
+    """Shift a ``code × date`` panel ``lag`` date columns later (column t holds t−lag; the first ``lag`` are NaN)."""
+    out = np.full(a.shape, np.nan)
+    n = a.shape[1]
+    if lag < n:
+        out[:, lag:] = a[:, :n - lag]
+    return out
 
 
 def pead_backtest(
@@ -126,6 +136,7 @@ def staggered_backtest(
     cap_panel: pd.DataFrame | None = None,
     cap_rank: tuple[int, int] | None = None,
     delisting_exit: bool = False,
+    entry_lag: int = 0,
 ) -> tuple[pd.DataFrame, dict]:
     """Long-only excess with **staggered entry** — the recommended real-money form.
 
@@ -161,12 +172,29 @@ def staggered_backtest(
             with ``cap_panel``.
         delisting_exit: Engine's delisting-exit path; ``False`` keeps the pinned
             published-figure behaviour (GUARDRAILS §8).
+        entry_lag: Trading days between the information a tranche is chosen on and
+            its entry close. ``0`` (default) is the published-figure path: the
+            engine picks the book from the day-t signal and enters at the day-t
+            close, so a filing that became available on day t (even after the
+            close) is bought at that same close. ``1`` shifts the signal, the
+            trade-value panel (hence the ADV floor) and ``cap_panel`` one trading
+            day later, so the book entered at the day-t close is chosen on
+            information through day t−1 (the ADV window then also excludes the
+            decision day, as the engine does). Prices are not shifted. PEAD
+            re-verification A1 (``research/logs/survivorship_bias/REVERIFY_PREREG.md``).
 
     Returns:
         ``(periods, summary)`` with the same schema as :func:`pead_backtest`
         (``summary`` includes ``payoff_ratio``); ``turnover``/``best``/``worst``
-        are on the ``step``-period excess series.
+        are on the ``step``-period excess series. **No transaction cost is
+        deducted on this path** (``net == gross``); ``turnover`` is the constant
+        ``1/n_tranches`` the engine reports, not a measured value.
+
+    Raises:
+        ValueError: ``entry_lag`` is negative.
     """
+    if entry_lag < 0:
+        raise ValueError(f"entry_lag must be >= 0, got {entry_lag}")
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
     sig_m, _ = resolve_signal(earnings_panel, signal_panel, codes, dates)
@@ -175,6 +203,11 @@ def staggered_backtest(
         .reindex(index=codes, columns=dates).to_numpy(float)
         if cap_panel is not None else None
     )
+    if entry_lag:
+        sig_m = _lag_columns(sig_m, entry_lag)
+        V = _lag_columns(V, entry_lag)
+        if capm is not None:
+            capm = _lag_columns(capm, entry_lag)
     return staggered_tranche_backtest(
         C, V, sig_m, dates, horizon=horizon, step=step, top_n=top_n, adv_floor=adv_floor,
         adv_window=adv_window, start_index=start_index, min_names=min_names,
@@ -316,6 +349,12 @@ def main() -> int:
     takes its raw close from ``supply_demand`` (정정 G21-1). Results are printed to
     stdout — that is the command's output.
 
+    Two convention switches default to the published-figure path and exist for the
+    pre-registered re-verification (``research/logs/survivorship_bias/REVERIFY_PREREG.md``):
+    ``--entry-lag 1`` (staggered only, A1) and ``--earnings-asof`` (A3: first usable
+    day from :func:`swing_it.features.earnings_asof.asof_known_dates`, which also
+    reads the periodic-filing dates from the DB).
+
     Returns:
         Process exit code ``0``.
 
@@ -326,7 +365,8 @@ def main() -> int:
     """
     import argparse
     import pandas as _pd
-    from ..storage import connect, read_prices, read_supply_demand, db_default
+    from ..storage import connect, read_periodic_filings, read_prices, read_supply_demand, db_default
+    from ..features.earnings_asof import asof_known_dates
     from ..features.fundamentals import combined_signal, earnings_yoy_panel
     from ..price_adjust import AFTERMARKET_FROM
 
@@ -348,7 +388,18 @@ def main() -> int:
     ap.add_argument("--step", type=int, default=20, help="스태거드 트랜치 간격(일)")
     ap.add_argument("--no-value", action="store_true",
                     help="가치(E/P) 결합 없이 순수 PEAD만 — 주식수/시총 데이터 불요, 롱온리 실전 권장")
+    ap.add_argument("--entry-lag", type=int, default=0,
+                    help="스태거드 진입 지연(거래일). 0=발표 수치 규약(신호일 종가 진입), "
+                         "1=전일까지 정보로 고르고 당일 종가 진입(PEAD 재검증 A1)")
+    ap.add_argument("--earnings-asof", action="store_true",
+                    help="실적을 쓸 수 있는 첫날을 max(avail_date, 정기보고서 첫 접수일)의 다음 거래일로 "
+                         "(features/earnings_asof, PEAD 재검증 A3). 기본은 CSV avail_date 그대로(발표 수치 규약)")
     args = ap.parse_args()
+    if args.entry_lag < 0:
+        ap.error("--entry-lag 은 0 이상이어야 한다")
+    if args.entry_lag and not (args.staggered and not args.market_neutral):
+        ap.error("--entry-lag 은 스태거드 롱온리 경로(--staggered, --market-neutral 없이)에만 있다 — "
+                 "다른 경로는 이미 다음 날 종가에 진입한다")
 
     ea = _pd.read_csv(args.earnings_csv, dtype={"code": str, "avail_date": str, "period": str})
     con = connect(args.db)
@@ -375,18 +426,27 @@ def main() -> int:
         raw_close = read_supply_demand(con, cols=("code", "date", "close"), end=args.end)
         raw_close = raw_close[raw_close["code"].isin(codes)].copy()
         raw_close["date"] = raw_close["date"].astype(str)
+    # 정기보고서 첫 접수일(--earnings-asof). 연결을 닫기 전에 읽는다.
+    periodic = read_periodic_filings(con, args.end) if args.earnings_asof else None
     con.close()
     prices["date"] = prices["date"].astype(str)
     dates = sorted(prices["date"].unique())
-    yoy = earnings_yoy_panel(ea.dropna(subset=["yoy"]), dates)
+    # 기본은 CSV avail_date 단일 축(발표 수치 규약). --earnings-asof 면 쓸 수 있는 첫날을 as-of 규칙으로 다시 잡는다.
+    avail_col: str = "avail_date"
+    tie_col: str | None = None
+    if periodic is not None:
+        ea, _ = asof_known_dates(ea, periodic, dates)
+        avail_col, tie_col = "known_date", "period"
+    yoy = earnings_yoy_panel(ea.dropna(subset=["yoy"]), dates, avail_col=avail_col, tie_col=tie_col)
     # Pure PEAD (--no-value) needs only earnings + prices; the value blend adds a
     # market-cap (shares) dependency for marginal benefit on the long-only form.
     sig = None if args.no_value else combined_signal(
-        ea, market_cap_panel(raw_close, shares), dates, value_weight=args.value_weight)
+        ea, market_cap_panel(raw_close, shares), dates, value_weight=args.value_weight,
+        avail_col=avail_col, tie_col=tie_col)
     if args.staggered and not args.market_neutral:
         _, s = staggered_backtest(
             prices, yoy, signal_panel=sig, horizon=args.horizon, step=args.step,
-            top_n=args.top_n or 40, adv_floor=args.adv_floor)
+            top_n=args.top_n or 40, adv_floor=args.adv_floor, entry_lag=args.entry_lag)
         form = f"스태거드 롱온리 top{args.top_n or 40} (step={args.step})"
     else:
         _, s = pead_backtest(
