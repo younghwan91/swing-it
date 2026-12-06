@@ -210,7 +210,8 @@ def market_cap_panel(prices: pd.DataFrame, shares: pd.DataFrame) -> pd.DataFrame
     p = p.sort_values("date")
     s = s.sort_values("date")
     mc = pd.merge_asof(p, s, on="date", by="code", direction="backward")
-    mc["market_cap"] = mc["close"] * mc["shares"]
+    # 종가·주식수 0 이하는 결측이다(0 은 "미보고") — 0 시총은 E/P 분모에서 inf 가 된다.
+    mc["market_cap"] = (mc["close"] * mc["shares"]).where((mc["close"] > 0) & (mc["shares"] > 0))
     mc["date"] = mc["date"].dt.strftime("%Y-%m-%d")
     return mc[["code", "date", "market_cap"]]
 
@@ -273,11 +274,17 @@ def main() -> int:
     """
     import argparse
     import pandas as _pd
-    from ..storage import connect, read_prices, db_default
+    from ..storage import connect, read_prices, read_supply_demand, db_default
     from ..features.fundamentals import combined_signal, earnings_yoy_panel
+    from ..price_adjust import AFTERMARKET_FROM
+
+    # 정규장 값만 있는 마지막 날. 이 뒤의 종가·거래대금에는 애프터마켓 체결이 섞였다(read_prices 가 거부한다).
+    last_clean_day = (_pd.Timestamp(AFTERMARKET_FROM) - _pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 
     ap = argparse.ArgumentParser(description="PEAD⊕가치 저회전 알파 백테스트 (실적 드리프트 + 가치)")
     ap.add_argument("--db", default=db_default())
+    ap.add_argument("--end", default=last_clean_day,
+                    help=f"가격 상한(포함, 기본 {last_clean_day}). {AFTERMARKET_FROM} 이후는 애프터마켓 오염 구간이라 거부된다")
     ap.add_argument("--earnings-csv", required=True, help="DART 실적 CSV: code,period,avail_date,netinc,prior,yoy")
     ap.add_argument("--horizon", type=int, default=60)
     ap.add_argument("--adv-floor", type=float, default=20000, help="유동성 하한(백만원, 200억=공매도가능 대형주)")
@@ -302,11 +309,20 @@ def main() -> int:
     # 보는 것이라 WHERE 뒤에서는 의미가 없다.
     # ⚠️ 최종 유니버스는 이 CSV 가 정한다. CSV 가 생존자만 담고 있으면 여전히 생존편향이
     # 들어간다 — 그건 이 함수가 막을 수 없고, CSV 를 만든 쪽의 책임이다.
-    prices = read_prices(con, cols=("code", "date", "close", "trade_value"))
+    # end= 로 애프터마켓 오염 구간(2026-09-14~)을 잘라낸다 — 고가·저가·종가·거래대금이 정규장 값이 아니다.
+    prices = read_prices(con, cols=("code", "date", "close", "trade_value"), end=args.end)
     prices = prices[prices["code"].isin(codes)]
     shares = None if args.no_value else _pd.read_sql_query(
         "SELECT code,date,shares_outstanding FROM shares_outstanding_history WHERE code = ANY(%(c)s)",
         con, params={"c": codes})
+    # 시총 = 원 종가 × 그 시점 주식수(정정 G21-1). 수정주가 종가(daily_bars_adjusted)에 그 시점 주식수를 곱하면
+    # 분할 이전 시총이 분할 비율만큼 작아져 E/P 순위가 틀어진다. daily_bars 도 원 종가가 아니다(키움 수정주가 —
+    # price_adjust 모듈 docstring). 원 종가는 supply_demand.close(확정치, 네이버 폐지 백필 포함)를 정문으로 읽는다.
+    raw_close = None
+    if not args.no_value:
+        raw_close = read_supply_demand(con, cols=("code", "date", "close"), end=args.end)
+        raw_close = raw_close[raw_close["code"].isin(codes)].copy()
+        raw_close["date"] = raw_close["date"].astype(str)
     con.close()
     prices["date"] = prices["date"].astype(str)
     dates = sorted(prices["date"].unique())
@@ -314,7 +330,7 @@ def main() -> int:
     # Pure PEAD (--no-value) needs only earnings + prices; the value blend adds a
     # market-cap (shares) dependency for marginal benefit on the long-only form.
     sig = None if args.no_value else combined_signal(
-        ea, market_cap_panel(prices, shares), dates, value_weight=args.value_weight)
+        ea, market_cap_panel(raw_close, shares), dates, value_weight=args.value_weight)
     if args.staggered and not args.market_neutral:
         _, s = staggered_backtest(
             prices, yoy, signal_panel=sig, horizon=args.horizon, step=args.step,
@@ -327,7 +343,7 @@ def main() -> int:
             borrow_cost_annual=0.02 if args.market_neutral else 0.0)
         form = "롱숏(중립)" if args.market_neutral else (f"롱온리 집중 top{args.top_n}" if args.top_n else "롱온리 분산")
     strat = "순수 PEAD" if args.no_value else "PEAD⊕가치"
-    print(f"{strat} | {form} | H={args.horizon} | 유동성>={args.adv_floor:.0f}백만 | 리밸런스 {s['n']}회")
+    print(f"{strat} | {form} | H={args.horizon} | 유동성>={args.adv_floor:.0f}백만 | ~{args.end} | 리밸런스 {s['n']}회")
     print(f"  누적수익 {s['cum_net']*100:+.0f}%  연Sharpe/IR {s['sharpe']:+.2f}  t {s['t_stat']:+.2f}")
     print(f"  기대값/기간 {s['mean_net']*100:+.2f}%  승률 {s['hit_rate']*100:.0f}%  "
           f"손익비 {s['payoff_ratio']:.2f} (평균이익 {s['avg_win']*100:+.1f}% / 평균손실 {s['avg_loss']*100:+.1f}%)")
