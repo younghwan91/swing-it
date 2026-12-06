@@ -67,43 +67,13 @@ uv run python research/experiments/prop_gate.py   # 심사 배터리 + 랜덤 �
 - **자기 랜덤 버전의 95 백분위를 넘어야 통과합니다.** 랜덤 음성대조·purge/embargo·Deflated Sharpe를 공용 하버스에 고정했고, 이를 건너뛰면 CI 린트가 빌드를 멈춥니다.
 - **기각도 통과와 같은 산출물입니다.** 모든 가설은 근거 숫자와 함께 `research/logs/*/VERDICT.md`에 남습니다. 지금까지 게이트를 통과한 알파는 PEAD 하나뿐입니다.
 
-게이트 8개 관문, 11단계 파이프라인, 저장소 구조와 개발 명령은 [가이드](docs/guide.md)에서 자세히 볼 수 있습니다.
-
-## 저장소 구조
-
-```
-src/swing_it/     라이브러리 — storage(DB 읽기 정문) · features · engine · strategies · validation · diagnostics · book · pipeline · news
-research/         실험 러너(experiments/) · 신호(signals/) · 판정문과 시행 원장(logs/<study>/)
-scripts/          CI 가드레일 린트 · 가드 변이 시험 · 그림 생성
-tests/            단위·골든 시험 (DB·네트워크 불요)
-examples/         합성 데이터 데모
-docs/             가이드 · 파이프라인 · 가드레일 · 판정 기록
-```
-
-모듈 사이의 호출 관계, 데이터 흐름, DB 테이블과 환경 변수 명세는 [ARCHITECTURE.md](ARCHITECTURE.md)에 있습니다.
-
-## 설정
-
-| 항목 | 설명 | 기본값 |
-|---|---|---|
-| `KR_QUANT_DB` | TimescaleDB 접속 문자열(`postgresql://…`). `pg` extra 가 필요합니다 | 비우면 `data/swing_it.db` SQLite |
-| `ANTHROPIC_API_KEY` | 뉴스 판정(`swing_it.news`)에만 씁니다 | 없음 |
-| `SWING_DART_DBS` | DART 공시 SQLite 경로 목록(`features/catalysts.py`) | 형제 저장소 경로 |
-| `sw-pead --earnings-csv … --horizon … --adv-floor … --top-n …` | PEAD 재현 백테스트 인자. `--earnings-csv` 는 필수이고 `--adv-floor` 단위는 백만원입니다 | horizon 60 · adv-floor 20000 · top-n 5 |
-
-개발 명령:
-
-```bash
-uv run --extra dev pytest -q                                              # 시험
-uv run --extra dev ruff check src/ tests/ research/ scripts/ examples/   # 린트 (CI 와 같은 범위)
-uv run python scripts/check_guardrails.py                                 # 가드레일 린트
-```
+게이트 8개 관문, 11단계 파이프라인, 저장소 구조, 환경 변수와 `sw-pead` 인자, 개발 명령은 [가이드](docs/guide.md)에서 자세히 볼 수 있습니다. 모듈 사이의 데이터 흐름과 DB·외부 API 명세는 [ARCHITECTURE.md](ARCHITECTURE.md)에 있습니다.
 
 ## 문서
 
 | 문서 | 내용 |
 |---|---|
-| [`docs/guide.md`](docs/guide.md) | 알파 심사 프레임워크 · 저장소 구조 · 개발 및 테스트 명령 |
+| [`docs/guide.md`](docs/guide.md) | 알파 심사 프레임워크 · 저장소 구조 · 설정 · 개발 및 테스트 명령 |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 데이터 흐름 · 모듈 의존 그래프 · DB·환경 변수·외부 API 명세 |
 | [`AUDIT_MASTER.md`](AUDIT_MASTER.md) | 정적 코드 감사 결과와 등급별 패치 로드맵 |
 | [`AGENTS.md`](AGENTS.md) | 코딩 에이전트 작업 지침 (`CLAUDE.md` 는 이 파일의 링크) |
