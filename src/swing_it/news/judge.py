@@ -563,6 +563,25 @@ def stratified_sample(pairs: list[dict], n: int, fields: list[str], seed: int) -
     return sorted(picked, key=lambda p: p["key"])
 
 
+def append_jsonl(path: Path, rows: Sequence[dict]) -> None:
+    """JSONL 파일에 행들을 덧붙인다 — 디렉터리 만들기와 파일 열기는 행마다가 아니라 한 번(#27 L15).
+
+    행마다 ``mkdir``+``open`` 하던 것과 파일 바이트가 같다: 같은 줄을 같은 순서로 같은 모드(``"a"``)로 쓴다.
+    중간 행의 직렬화가 실패해도 앞 행들은 파일을 닫을 때 써진다(행마다 열던 때와 같다). 행이 없으면 아무것도
+    하지 않는다(디렉터리도 만들지 않는다).
+
+    Args:
+        path: JSONL 파일.
+        rows: 덧붙일 행.
+    """
+    if not rows:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
 class BatchJudge:
     """표본을 뽑아 Message Batches 로 제출·폴링·수집하는 재개 가능한 판정기.
 
@@ -746,9 +765,7 @@ class BatchJudge:
             path: JSONL 파일.
             row: 덧붙일 행.
         """
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        append_jsonl(path, [row])
 
     # --- HTTP -----------------------------------------------------------------
 
@@ -1179,12 +1196,9 @@ class BatchJudge:
         if self.ledger is not None:
             counts = self.ledger.record(ledger_rows)  # 실패하면 여기서 예외 — 아래 파일·상태는 건드리지 않는다
             self.log(f"batch {entry['id']}: ledger {self.ledger.spec.judge} {counts}")
-        for r in cache_rows:
-            self._append(self.cache, r)
-        for r in error_rows:
-            self._append(self.errors, r)
-        for r in usage_rows:
-            self._append(self.usage_log, r)
+        append_jsonl(self.cache, cache_rows)
+        append_jsonl(self.errors, error_rows)
+        append_jsonl(self.usage_log, usage_rows)
         state = self._load_state()
         model = (state.get("run") or {}).get("model", self.model)
         measured = usage_cost(usage, model)

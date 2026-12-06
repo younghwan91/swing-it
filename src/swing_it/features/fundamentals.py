@@ -45,6 +45,21 @@ def available_date(period_end: pd.Timestamp | str, *, is_annual: bool) -> pd.Tim
 def _asof_yoy(ea: pd.DataFrame, dates: pd.Series, value_col: str) -> pd.DataFrame:
     """code 별 backward as-of 조인 — (code, date, yoy, age_days) 롱 프레임.
 
+    종목마다 ``merge_asof`` 를 부르던 루프(:func:`_asof_yoy_per_code`, 종목 3천 개면 3천 번)를
+    ``merge_asof(by=...)`` 한 번으로 바꿨다(#27 M11). 결과는 루프와 값·dtype·행 순서까지 같다 —
+    ``tests/test_perf_equivalence.py`` 가 옛 구현과 ``check_exact=True`` 로 맞댄다. 같다는 근거:
+
+    * 종목 순서 = ``groupby(sort=False)`` 의 첫 등장 순서 = ``factorize`` 순서.
+    * 동률(같은 ``_avail`` 두 행)은 둘 다 오른쪽 프레임의 **나중 행**을 고른다. ``by`` 는 종목별 해시에
+      마지막 위치를 덮어쓰고, 종목 안의 행 순서는 ``groupby`` 부분집합과 같다(``ea`` 순서 그대로).
+    * 왼쪽은 날짜 우선(``merge_asof`` 는 정렬된 왼쪽을 요구한다)으로 만들고, 끝에 종목 우선으로 되돌린다.
+    * ``yoy``·``age_days`` 의 dtype — 루프는 종목마다 맞는 값이 없을 때만 NaN 으로 올림(int→float)하고 concat 이
+      하나라도 올림됐으면 올린다. 한 번의 조인도 맞지 않는 행이 하나라도 있으면 올린다. 같은 규칙이다.
+    * ``code`` dtype — 루프는 종목 문자열 스칼라를 대입했다. 같은 대입으로 dtype 을 얻어 그대로 쓴다.
+
+    위 근거가 성립하지 않는 입력(문자열이 아닌 종목 코드, 빈 날짜, 정렬 안 된 키, 이름이 겹치는 열)은
+    루프로 돌린다.
+
     Args:
         ea: ``code``·``_avail``(datetime)·``value_col`` 열을 가진, ``_avail`` 순으로 정렬된 실적 행.
         dates: 패널 날짜(datetime, 정렬).
@@ -52,6 +67,81 @@ def _asof_yoy(ea: pd.DataFrame, dates: pd.Series, value_col: str) -> pd.DataFram
 
     Returns:
         ``code``·``date``·``yoy``·``age_days`` 롱 프레임. ``ea`` 가 비면 열만 있는 빈 프레임.
+    """
+    has_code = ea["code"].notna()
+    code_ids, uniques = ea.loc[has_code, "code"].factorize()
+    keys = list(uniques)
+    if not keys:
+        return pd.DataFrame(columns=["code", "date", "yoy", "age_days"])
+    if not _asof_vectorizable(ea, dates, value_col, keys):
+        return _asof_yoy_per_code(ea, dates, value_col)
+
+    n_codes, n_dates = len(keys), len(dates)
+    left = pd.DataFrame({
+        "date": np.repeat(dates.to_numpy(), n_codes),
+        "_cid": np.tile(np.arange(n_codes, dtype=np.int64), n_dates),
+    })
+    right = ea.loc[has_code, ["_avail", value_col]].rename(columns={value_col: "yoy"}).reset_index(drop=True)
+    right["_cid"] = np.asarray(code_ids, dtype=np.int64)
+    merged = pd.merge_asof(left, right, left_on="date", right_on="_avail", by="_cid", direction="backward")
+    # 날짜 우선(행 = 날짜 i × 종목 수 + 종목 j) → 종목 우선(행 = 종목 j × 날짜 수 + 날짜 i).
+    order = np.arange(n_dates * n_codes).reshape(n_dates, n_codes).T.ravel()
+    merged = merged.take(order).reset_index(drop=True)
+    code_values = np.asarray(keys, dtype=object)[np.repeat(np.arange(n_codes), n_dates)]
+    merged["code"] = pd.Series(code_values, dtype=_scalar_column_dtype(keys[0]))
+    merged["age_days"] = (merged["date"] - merged["_avail"]).dt.days
+    return merged[["code", "date", "yoy", "age_days"]]
+
+
+def _asof_vectorizable(ea: pd.DataFrame, dates: pd.Series, value_col: str, keys: list) -> bool:
+    """:func:`_asof_yoy` 의 한 번 조인이 종목별 루프와 같다고 구성으로 보장되는 입력인가.
+
+    Args:
+        ea: :func:`_asof_yoy` 의 실적 행.
+        dates: :func:`_asof_yoy` 의 패널 날짜.
+        value_col: 값 열 이름.
+        keys: ``ea`` 의 종목 코드(결측 제외, 첫 등장 순).
+
+    Returns:
+        종목 코드가 전부 ``str`` 이고(문자열 또는 object 열), 날짜가 비지 않은 정렬된 datetime64 이고,
+        ``_avail`` 이 정렬돼 있고, 값 열 이름이 내부 열과 겹치지 않으면 True.
+    """
+    code_dtype = ea["code"].dtype
+    if not (isinstance(code_dtype, pd.StringDtype) or pd.api.types.is_object_dtype(code_dtype)):
+        return False
+    if not all(type(k) is str for k in keys):
+        return False
+    if len(dates) == 0 or not (isinstance(dates.dtype, np.dtype) and dates.dtype.kind == "M"):
+        return False
+    if not (dates.is_monotonic_increasing and ea["_avail"].is_monotonic_increasing):
+        return False
+    return value_col != "_avail" and (value_col == "yoy" or "yoy" not in ea.columns)
+
+
+def _scalar_column_dtype(value: object) -> object:
+    """스칼라 하나를 프레임 열에 대입했을 때 pandas 가 고르는 dtype(종목별 루프의 ``merged["code"] = code``).
+
+    Args:
+        value: 대입할 스칼라.
+
+    Returns:
+        그 열의 dtype(pandas 3 의 ``str`` 이면 ``StringDtype``, pandas 2 면 ``object``).
+    """
+    probe = pd.DataFrame(index=range(1))
+    probe["code"] = value
+    return probe["code"].dtype
+
+
+def _asof_yoy_per_code(ea: pd.DataFrame, dates: pd.Series, value_col: str) -> pd.DataFrame:
+    """종목별 ``merge_asof`` 루프 — :func:`_asof_yoy` 의 옛 구현이자, 벡터화 조건 밖 입력의 경로.
+
+    Args:
+        ea: :func:`_asof_yoy` 와 같다.
+        dates: :func:`_asof_yoy` 와 같다.
+        value_col: :func:`_asof_yoy` 와 같다.
+
+    Returns:
+        :func:`_asof_yoy` 와 같은 롱 프레임.
     """
     frames: list[pd.DataFrame] = []
     right_template = pd.DataFrame({"date": dates})
