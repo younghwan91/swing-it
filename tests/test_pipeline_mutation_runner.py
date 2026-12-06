@@ -130,7 +130,8 @@ def test_the_copy_of_a_git_repo_sees_its_history_and_uncommitted_edits(runner, t
 
     def git(*args, cwd=repo):
         return subprocess.run(("git", *args), cwd=cwd, capture_output=True, text=True, check=True,
-                              env={**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}).stdout.strip()
+                              env={**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}).stdout.rstrip("\n")
+    # rstrip only: strip() would eat the leading space of the porcelain XY column (" M src/m.py").
 
     git("init", "-q")
     git("config", "core.hooksPath", "")
