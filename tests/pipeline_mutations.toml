@@ -351,6 +351,14 @@ find = "        run: python scripts/check_pipeline_mutations.py\n"
 replace = "        run: \"true\"\n"
 
 [[mutation]]
+id = "ci-renames-required-check"
+why = "잡 이름이 바뀌면 main 의 필수 상태 검사가 영영 대기로 남아 모든 PR 이 막힌다"
+guards = ["tests/test_ci_config.py::test_required_ci_checks_still_exist"]
+file = ".github/workflows/ci.yml"
+find = "\n  research:\n"
+replace = "\n  research-tests:\n"
+
+[[mutation]]
 id = "ledger-evidence-rewritten"
 why = "판정문을 '통과'로 고쳐도 원장이 모르면 안 된다"
 guards = ["tests/test_pipeline_ledgers.py::test_real_ledgers_verify",

@@ -49,6 +49,10 @@ Repository = "https://github.com/younghwan91/swing-it"
 [tool.hatch.build.targets.wheel]
 packages = ["src/swing_it"]
 
+[tool.ruff]
+# requires-python 과 같다. 명시해 두면 pre-commit 훅처럼 파일만 넘겨받는 실행도 같은 문법 기준을 쓴다.
+target-version = "py311"
+
 [tool.ruff.lint]
 # 룰셋을 명시한다 — ruff 기본 선택은 릴리스마다 넓어지므로, 그대로 두면 코드를 건드리지
 # 않아도 CI가 갑자기 빨개진다(0.16에서 실제 발생). dev extra의 ruff 핀과 한 쌍이다.
@@ -59,3 +63,16 @@ testpaths = ["tests"]
 # repo 루트를 sys.path에 추가 → bare `pytest`도 research/ 모듈을 찾음(CI가 `python -m pytest`
 # 없이도 통과). numba/optuna는 옵셔널이라 미설치 환경에선 해당 테스트가 importorskip으로 스킵됨.
 pythonpath = ["."]
+
+[tool.mypy]
+# CI `typecheck` 잡이 `mypy` 를 인자 없이 돌린다(버전 핀은 ci.yml). 느슨한 기준선에서 시작한다 — 주석 없는 함수 본문은
+# 보지 않고(check_untyped_defs = false), 타입 정보가 없는 외부 패키지는 Any 로 둔다.
+python_version = "3.11"
+files = ["src/swing_it"]
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_unused_configs = true
+check_untyped_defs = false
+
+# 기준선에서 실패하는 모듈의 면제 목록이 여기 [[tool.mypy.overrides]] (ignore_errors = true) 로 붙는다.
+# 이 목록은 줄어들기만 한다 — 모듈을 고치면 빼고, 새 모듈을 넣지 않는다.
