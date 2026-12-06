@@ -127,3 +127,18 @@ def test_panel_cache_evicts_least_recently_used():
     cache.panel_pivot(prices, "trade_value")    # miss, evicts close
     cache.panel_pivot(prices, "close")          # miss again (was evicted)
     assert (cache.hits, cache.misses) == (0, 3)
+
+
+def test_panel_cache_returns_copies_so_callers_cannot_poison_it():
+    """#26 L8: 반환값을 고쳐도 다음 조회(miss 뒤 hit, hit 뒤 hit)는 원본이다."""
+    cache = PanelCache(maxsize=2)
+    prices = _prices()
+    expected = panel_pivot(prices, "close")
+    first = cache.panel_pivot(prices, "close")      # miss
+    first.iloc[:, :] = -1.0
+    second = cache.panel_pivot(prices, "close")     # hit
+    pd.testing.assert_frame_equal(second, expected)
+    second.iloc[0, 0] = 1e9
+    third = cache.panel_pivot(prices, "close")      # hit
+    pd.testing.assert_frame_equal(third, expected)
+    assert (cache.hits, cache.misses) == (2, 1)

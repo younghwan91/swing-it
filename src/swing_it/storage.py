@@ -513,12 +513,18 @@ def read_earnings(con: Any, *, asof: str | None = None, cols: "tuple[str, ...] |
         )
         params: tuple = (asof,) if asof else ()
     else:
-        # sqlite has no DISTINCT ON — pick the max knowledge_date per key instead.
+        # sqlite has no DISTINCT ON — emulate it: per key keep the one row the Postgres
+        # ORDER BY would put first. Postgres sorts ``DESC`` with NULLS FIRST, sqlite with
+        # NULLS LAST, so the NULL rank is spelled out. A ``= MAX(...)`` match used to drop
+        # keys whose only version had a NULL knowledge_date (old files migrated by
+        # :data:`_SQLITE_ADDED_COLUMNS` backfill NULL) — Postgres keeps them. With ``asof``
+        # both backends drop NULL versions (``NULL <= x`` is not true).
         cap = "AND x.knowledge_date <= ? " if asof else ""
         sql = (  # noqa: S608 — same
-            f"SELECT {sel} FROM earnings e WHERE e.knowledge_date = ("
-            "SELECT MAX(x.knowledge_date) FROM earnings x "
-            f"WHERE x.code = e.code AND x.period = e.period {cap})"
+            f"SELECT {sel} FROM earnings e WHERE e.rowid = ("
+            "SELECT x.rowid FROM earnings x "
+            f"WHERE x.code = e.code AND x.period = e.period {cap}"
+            "ORDER BY x.knowledge_date IS NULL DESC, x.knowledge_date DESC LIMIT 1)"
         )
         params = (asof,) if asof else ()
     return pd.read_sql_query(sql, con, params=params or None)
@@ -650,7 +656,9 @@ def read_seam_sources(con: Any, codes: Sequence[str] | np.ndarray, dates: pd.Dat
 
 
 SUPPLY_TABLE = "supply_demand"
-_SUPPLY_READ_COLS = ("code", "date", "individual", "foreign_", "institution")
+#: 기본 열은 네이버 폐지 백필에도 있는 것만 — ``individual`` 을 넣으면 기본 호출 ``read_supply_demand(con)`` 이
+#: 키움 전용 열 가드에 늘 걸린다(#26 L2).
+_SUPPLY_READ_COLS = ("code", "date", "foreign_", "institution")
 #: 기관 세부 8종. 키움 소스에만 있고 네이버 폐지 백필에는 없다.
 INSTITUTION_DETAIL_COLS = ("fnnc_invt", "insrnc", "invtrt", "bank",
                            "penfnd_etc", "samo_fund", "natn")

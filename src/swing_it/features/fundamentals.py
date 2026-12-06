@@ -68,6 +68,22 @@ def _asof_yoy(ea: pd.DataFrame, dates: pd.Series, value_col: str) -> pd.DataFram
     return pd.concat(frames, ignore_index=True)
 
 
+def _ymd(col: pd.Series) -> pd.Series:
+    """``YYYYMMDD``·``YYYY-MM-DD`` (문자열·날짜 객체) 열 → datetime. 결측(``None``·NaN·NaT)은 NaT.
+
+    ``astype(str)`` 은 DB 의 NULL 을 ``"None"`` 글자로 바꿔 ``to_datetime(format=…)`` 이 ``ValueError`` 로
+    죽었다 — 바로 다음의 ``dropna`` 가 거를 기회가 없었다(#26 M10). 결측만 가리고 나머지 값은 예전과 같은
+    문자열로 파싱하므로, 결측이 없는 입력의 결과는 그대로다. 형식이 틀린 값은 여전히 ``ValueError`` 다.
+
+    Args:
+        col: 날짜 열.
+
+    Returns:
+        같은 인덱스의 datetime 열.
+    """
+    return pd.to_datetime(col.astype(str).str.replace("-", "").where(col.notna()), format="%Y%m%d")
+
+
 def earnings_yoy_panel(
     earnings: pd.DataFrame,
     trading_dates: list[str],
@@ -133,7 +149,7 @@ def earnings_yoy_panel(
         return frame.sort_values(["_avail", tie_col], kind="stable")
 
     ea = earnings[cols].copy()
-    ea["_avail"] = pd.to_datetime(ea[avail_col].astype(str).str.replace("-", ""), format="%Y%m%d")
+    ea["_avail"] = _ymd(ea[avail_col])
     ea = by_avail(ea.dropna(subset=["_avail", value_col]))
 
     if knowledge_col is None:
@@ -142,8 +158,7 @@ def earnings_yoy_panel(
             out["date"] = out["date"].dt.strftime("%Y-%m-%d")
         return out
 
-    ea["_know"] = pd.to_datetime(
-        ea[knowledge_col].astype(str).str.replace("-", ""), format="%Y%m%d")
+    ea["_know"] = _ymd(ea[knowledge_col])
     ea = ea.dropna(subset=["_know"])
     # 이 행을 실제로 쓸 수 있게 된 날. 늦게 수집된 공시(_know > _avail)도 여기서 걸린다.
     ea["_valid_from"] = ea[["_avail", "_know"]].max(axis=1)
