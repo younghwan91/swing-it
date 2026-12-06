@@ -21,28 +21,28 @@
 
 | ID | 제목 | 우선 | 영역 | 위치 (`ef9019c`) | 고칠 방향 | 이슈 | 상태 |
 |---|---|---|---|---|---|---|---|
-| M7 | SQLite 에서 오염 가드 우회 | P1 | storage | `src/swing_it/storage.py:582` | `check_price_end` 가 돌려준 날짜를 `YYYY-MM-DD` 로 바인딩 | [#19](https://github.com/younghwan91/swing-it/issues/19) | 열림 |
-| — | src 의 `end` 없는 `read_prices` | P1 | news | `src/swing_it/news/pairs.py:450` | `end=hi_day`, 린트 (k) 가 `end=None` 도 위반으로 | [#19](https://github.com/younghwan91/swing-it/issues/19) | 열림 |
-| M1 | `market_cap_asof[_bulk]` 원 종가·`knowledge_date` | P1 | storage | `src/swing_it/storage.py:987-1129` | `supply_demand.close` + `knowledge_date` as-of, 재검증 동반 | [#20](https://github.com/younghwan91/swing-it/issues/20) | 열림 |
-| M8 | `recommend_holdings` 최신 주식수 | P1 | strategies | `src/swing_it/strategies/pead.py:292` | `asof` 이하 주식수로 as-of 조인 | [#20](https://github.com/younghwan91/swing-it/issues/20) | 열림 |
-| M9 | hedge ADV 가 당일 포함 | P1 | strategies | `src/swing_it/strategies/hedge.py:75` | `shift(1)` 스위치 + 재검증 | [#21](https://github.com/younghwan91/swing-it/issues/21) | 열림 |
-| M2 | `connect()` 읽기 전용 아님, 타임아웃 없음 | P1 | storage | `src/swing_it/storage.py:266-290` | 쓰기 두 곳 `readonly=False` 명시 → 기본 `readonly=True`, `connect_timeout` | [#22](https://github.com/younghwan91/swing-it/issues/22) | 열림 |
-| A5 | 린트 (d)(f)(g)(h) 위반 주입 시험 없음 | P2 | CI 린트 | `scripts/check_guardrails.py:136, 244` 외 | 규칙별 주입·거짓 양성 시험, (d)(g) 여러 줄·JOIN·`daily_bars_raw` | [#23](https://github.com/younghwan91/swing-it/issues/23) | 열림 |
-| M5 | 변이 시험이 작업 트리를 제자리 수정 | P2 | scripts | `scripts/check_pipeline_mutations.py:60-71, 86` | 임시 사본에서 변이 | [#24](https://github.com/younghwan91/swing-it/issues/24) | 열림 |
-| M6 | riskmodel 피클 캐시 비원자적 쓰기 | P2 | book | `src/swing_it/book/riskmodel.py:203-204` | 임시 파일 + `os.replace` | [#24](https://github.com/younghwan91/swing-it/issues/24) | 열림 |
-| L6 | `record_stage` 동시 실행 레이스 | P2 | pipeline | `src/swing_it/pipeline/gate.py:752-846` | `fcntl.flock` | [#24](https://github.com/younghwan91/swing-it/issues/24) | 열림 |
-| M3 | labelset 이 4xx 를 파싱 실패로 기록 | P2 | news | `src/swing_it/news/labelset.py:74-100, 201-202` | `raise_for_status`, `None` 행 재시도 | [#25](https://github.com/younghwan91/swing-it/issues/25) | 열림 |
-| M4 | labelset 동기 호출·캐싱 없음 | P2 | news | `src/swing_it/news/labelset.py:177, 204, 310, 356` | `build_request`+`BatchJudge`, `system` 캐시 블록 | [#25](https://github.com/younghwan91/swing-it/issues/25) | 열림 |
-| M10 | `avail_date` NULL 크래시 | P2 | features | `src/swing_it/features/fundamentals.py:136` | `astype("string")`+`errors="coerce"` | [#26](https://github.com/younghwan91/swing-it/issues/26) | 열림 |
-| L1 | SQLite `read_earnings` NULL 버전 누락 | P2 | storage | `src/swing_it/storage.py:505-511` | `COALESCE` 비교 | [#26](https://github.com/younghwan91/swing-it/issues/26) | 열림 |
-| L2 | `read_supply_demand` 기본 열 `individual` | P2 | storage | `src/swing_it/storage.py:641` | 기본 열에서 제외 | [#26](https://github.com/younghwan91/swing-it/issues/26) | 열림 |
-| L4 | `= ANY` Postgres 전용 | P2 | strategies | `src/swing_it/strategies/pead.py:367-369` | storage 헬퍼(SQLite 호환 `IN`) | [#26](https://github.com/younghwan91/swing-it/issues/26) | 열림 |
-| L5 | `sqlite3.connect` 미닫힘 | P2 | features | `src/swing_it/features/catalysts.py:74` | `contextlib.closing` | [#26](https://github.com/younghwan91/swing-it/issues/26) | 열림 |
-| L8 | 패널 캐시가 원본 반환 | P2 | engine | `src/swing_it/engine/panels.py:186-191` | `.copy()` 또는 쓰기 금지 | [#26](https://github.com/younghwan91/swing-it/issues/26) | 열림 |
-| L9 | `bisect_left-1` 이 마지막 거래일로 감김 | P2 | news | `src/swing_it/news/pairs.py:580` | `i == 0` 이면 오류 | [#26](https://github.com/younghwan91/swing-it/issues/26) | 열림 |
-| M11–M15, L15 | 핫패스 성능·메모리 | P3 | 여러 곳 | `features/fundamentals.py:45-69`, `price_adjust.py:732`, `storage.py:750,829,931` 외 | `AUDIT_MASTER.md` §2 표, `perf` 커밋은 결과 동일 확인 | [#27](https://github.com/younghwan91/swing-it/issues/27) | 열림 |
-| L10 | `.gitignore` 보강 | P3 | 위생 | `.gitignore` | `.env.*`·`settings.local.json`·`graphify-out/`·`*.pkl` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 열림 |
-| L12 | `numpy`·`optuna` 미선언 | P3 | 의존성 | `pyproject.toml` | `numpy>=1.24`, extra `bo` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 열림 |
+| M7 | SQLite 에서 오염 가드 우회 | P1 | storage | `src/swing_it/storage.py:582` | `check_price_end` 가 돌려준 날짜를 `YYYY-MM-DD` 로 바인딩 | [#19](https://github.com/younghwan91/swing-it/issues/19) | 닫힘 |
+| — | src 의 `end` 없는 `read_prices` | P1 | news | `src/swing_it/news/pairs.py:450` | `end=hi_day`, 린트 (k) 가 `end=None` 도 위반으로 | [#19](https://github.com/younghwan91/swing-it/issues/19) | 닫힘 |
+| M1 | `market_cap_asof[_bulk]` 원 종가·`knowledge_date` | P1 | storage | `src/swing_it/storage.py:987-1129` | `supply_demand.close` + `knowledge_date` as-of, 재검증 동반 | [#20](https://github.com/younghwan91/swing-it/issues/20) | 닫힘 |
+| M8 | `recommend_holdings` 최신 주식수 | P1 | strategies | `src/swing_it/strategies/pead.py:292` | `asof` 이하 주식수로 as-of 조인 | [#20](https://github.com/younghwan91/swing-it/issues/20) | 닫힘 |
+| M9 | hedge ADV 가 당일 포함 | P1 | strategies | `src/swing_it/strategies/hedge.py:75` | `shift(1)` 스위치 + 재검증 | [#21](https://github.com/younghwan91/swing-it/issues/21) | 진행 — T3·T4 A2 는 core 릴리스 대기 |
+| M2 | `connect()` 읽기 전용 아님, 타임아웃 없음 | P1 | storage | `src/swing_it/storage.py:266-290` | 쓰기 두 곳 `readonly=False` 명시 → 기본 `readonly=True`, `connect_timeout` | [#22](https://github.com/younghwan91/swing-it/issues/22) | 열림 — 첫 DAG 실행 확인 대기 |
+| A5 | 린트 (d)(f)(g)(h) 위반 주입 시험 없음 | P2 | CI 린트 | `scripts/check_guardrails.py:136, 244` 외 | 규칙별 주입·거짓 양성 시험, (d)(g) 여러 줄·JOIN·`daily_bars_raw` | [#23](https://github.com/younghwan91/swing-it/issues/23) | 닫힘 |
+| M5 | 변이 시험이 작업 트리를 제자리 수정 | P2 | scripts | `scripts/check_pipeline_mutations.py:60-71, 86` | 임시 사본에서 변이 | [#24](https://github.com/younghwan91/swing-it/issues/24) | 닫힘 |
+| M6 | riskmodel 피클 캐시 비원자적 쓰기 | P2 | book | `src/swing_it/book/riskmodel.py:203-204` | 임시 파일 + `os.replace` | [#24](https://github.com/younghwan91/swing-it/issues/24) | 닫힘 |
+| L6 | `record_stage` 동시 실행 레이스 | P2 | pipeline | `src/swing_it/pipeline/gate.py:752-846` | `fcntl.flock` | [#24](https://github.com/younghwan91/swing-it/issues/24) | 닫힘 |
+| M3 | labelset 이 4xx 를 파싱 실패로 기록 | P2 | news | `src/swing_it/news/labelset.py:74-100, 201-202` | `raise_for_status`, `None` 행 재시도 | [#25](https://github.com/younghwan91/swing-it/issues/25) | 닫힘 |
+| M4 | labelset 동기 호출·캐싱 없음 | P2 | news | `src/swing_it/news/labelset.py:177, 204, 310, 356` | `build_request`+`BatchJudge`, `system` 캐시 블록 | [#25](https://github.com/younghwan91/swing-it/issues/25) | 닫힘 |
+| M10 | `avail_date` NULL 크래시 | P2 | features | `src/swing_it/features/fundamentals.py:136` | `astype("string")`+`errors="coerce"` | [#26](https://github.com/younghwan91/swing-it/issues/26) | 닫힘 |
+| L1 | SQLite `read_earnings` NULL 버전 누락 | P2 | storage | `src/swing_it/storage.py:505-511` | `COALESCE` 비교 | [#26](https://github.com/younghwan91/swing-it/issues/26) | 닫힘 |
+| L2 | `read_supply_demand` 기본 열 `individual` | P2 | storage | `src/swing_it/storage.py:641` | 기본 열에서 제외 | [#26](https://github.com/younghwan91/swing-it/issues/26) | 닫힘 |
+| L4 | `= ANY` Postgres 전용 | P2 | strategies | `src/swing_it/strategies/pead.py:367-369` | storage 헬퍼(SQLite 호환 `IN`) | [#26](https://github.com/younghwan91/swing-it/issues/26) | 닫힘 |
+| L5 | `sqlite3.connect` 미닫힘 | P2 | features | `src/swing_it/features/catalysts.py:74` | `contextlib.closing` | [#26](https://github.com/younghwan91/swing-it/issues/26) | 닫힘 |
+| L8 | 패널 캐시가 원본 반환 | P2 | engine | `src/swing_it/engine/panels.py:186-191` | `.copy()` 또는 쓰기 금지 | [#26](https://github.com/younghwan91/swing-it/issues/26) | 닫힘 |
+| L9 | `bisect_left-1` 이 마지막 거래일로 감김 | P2 | news | `src/swing_it/news/pairs.py:580` | `i == 0` 이면 오류 | [#26](https://github.com/younghwan91/swing-it/issues/26) | 닫힘 |
+| M11–M15, L15 | 핫패스 성능·메모리 | P3 | 여러 곳 | `features/fundamentals.py:45-69`, `price_adjust.py:732`, `storage.py:750,829,931` 외 | `AUDIT_MASTER.md` §2 표, `perf` 커밋은 결과 동일 확인 | [#27](https://github.com/younghwan91/swing-it/issues/27) | 닫힘 |
+| L10 | `.gitignore` 보강 | P3 | 위생 | `.gitignore` | `.env.*`·`settings.local.json`·`graphify-out/`·`*.pkl` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 닫힘 |
+| L12 | `numpy`·`optuna` 미선언 | P3 | 의존성 | `pyproject.toml` | `numpy>=1.24`, extra `bo` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 닫힘 |
 | L7 | `KR_QUANT_DB` 접두 일치 | P3 | 설정 | `src/swing_it/storage.py:53` | #30 의 `swing_it.settings` 로 옮기며 정확히 일치 | — (#30 뒤) | 대기 |
 | L11 | 형제 레포 `.env` 직접 파싱 | P2 | 보안 위생 | `src/swing_it/news/judge.py:1459-1470` | 환경 변수만 받고 없으면 멈춤, settings 로 | — (#30 뒤) | 대기 |
 | L13 | `NAVER_SUPPLY_COLS` 참조 0 | P3 | 정리 | `src/swing_it/storage.py:648` | 문서용 상수로 유지하거나 docstring 으로(선택) | — | 선택 |
@@ -78,6 +78,8 @@
 | M9 | `src/swing_it/strategies/hedge.py:75` | ADV 하한이 당일 거래대금 포함 | `trailing` 정의 스위치 → regime·hedge 나란히 |
 
 M1([#20](https://github.com/younghwan91/swing-it/issues/20))도 `research/experiments/inst_flow_accel_gate.py` 의 숫자를 바꿀 수 있어 같은 규칙으로 재실행을 사전등록한다.
+
+두 재실행(#20 정정 IFA-2, #21 정정 RV-1)에서 위치 기반 리밸 격자가 패널 맨 앞의 ETF 전용 날짜 나흘에 밀린 것이 드러났다. 근본 수정·가드는 [#45](https://github.com/younghwan91/swing-it/issues/45).
 A1·A2 의 코드 위치는 krx-quant-core 라 그 레포의 릴리스와 핀(`==0.7.0`) 갱신이 먼저다.
 
 ## 아키텍처 확장
@@ -102,10 +104,7 @@ A1·A2 의 코드 위치는 krx-quant-core 라 그 레포의 릴리스와 핀(`=
 
 ## 진행 중인 PR (이슈로 따로 만들지 않음)
 
-| PR | 범위 |
-|---|---|
-| [#18](https://github.com/younghwan91/swing-it/pull/18) `ci/workflows-and-quality-gates` | CI 권한·동시성·타임아웃, mypy 타입 검사 잡, pre-commit |
-| [#30](https://github.com/younghwan91/swing-it/pull/30) `refactor/typed-configs-and-schemas` | 환경 변수용 중앙 `swing_it.settings` 데이터클래스와 HTTP 정책 상수, TypedDict 스키마 |
+없음(2026-12-07).
 
 ## 완료됨
 
@@ -117,3 +116,20 @@ A1·A2 의 코드 위치는 krx-quant-core 라 그 레포의 릴리스와 핀(`=
 | #15 | 파일별 코드 리뷰·데이터 흐름 명세 `docs/code_reviews/` |
 | #16 | 타입 힌트·docstring, L3 `ADV_FLOOR` 단위 주석, L13 데드 심볼 3개(`_newey_west_t`·`PROMPT_VERSION`·`CAP_BAND`), L14 `__init__` docstring |
 | #17 | README 정리, L14 `docs/guide.md` 의 "SELECT 전용" 서술과 구조 트리 |
+| #18 | CI 권한·동시성·타임아웃, mypy 타입 검사 잡(무시 목록은 줄어들기만), pre-commit |
+| #29 | 이 로드맵과 이슈 #19~#28 |
+| #30 | 환경 변수용 `swing_it.settings` 와 HTTP 정책 상수, TypedDict 스키마 |
+| #31 | L10 `.gitignore` 보강, L12 `numpy`·`optuna`(extra `bo`) 선언 (#28) |
+| #32 | M2 Postgres 기본 읽기 전용·연결 타임아웃 (#22 — 운영 DAG 첫 실행 확인 대기) |
+| #33 | M7 정규화한 가격 끝 날짜 바인딩, 린트 (k) `end=None` 구멍 (#19) |
+| #34 | M10·L1·L2·L5·L8·L9 경계값·SQLite/Postgres 동등성 (#26) |
+| #35 | A5 린트 (d)(f)(g)(h) 위반 주입 시험, 여러 줄 SQL 탐지 (#23) |
+| #36 | M5 변이 시험 임시 사본, M6 피클 캐시 원자적 쓰기, L6 원장 덧붙이기 잠금 (#24) |
+| #37 | M3·M4 labelset HTTP 오류 중단, Batch·캐시 (#25) |
+| #38 | M11~M15 핫패스 메모리·CPU, 동등성 시험 (#27) |
+| #39 | PEAD·헤지 재검증 사전등록과 기본 꺼진 스위치 (#21) |
+| #40 | M1·M8 원 종가 × 그 시점 주식수 시가총액 (#20) |
+| #41 | PLW1514 인코딩 린트 |
+| #42 | `inst_flow_accel` as-of 시총 재실행, 정정 IFA-2(C VOID, 판정 없음) (#20) |
+| #43 | M11 as-of 결합 벡터화, L15, 핫패스 벤치(시간·피크 메모리 표) (#27) |
+| #44 | PEAD·헤지 재검증 결과와 정정 RV-1(T1 유지·T2 지지 안 됨·T3 중간·T4 NO-GO) (#21) |
