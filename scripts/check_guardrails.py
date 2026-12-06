@@ -812,6 +812,43 @@ def _library_runs_at_import(tree: ast.Module, names: _Names) -> bool:
                for node in _import_time(tree) for call in _calls_in(node))
 
 
+def _cli_options_defaulting_to_none(tree: ast.Module) -> set[str]:
+    """``add_argument("--x")`` 선택 인자 가운데 안 주면 ``None`` 인 것의 dest.
+
+    기본값이 없거나 ``default=None`` 이고 ``required=True`` 가 아니며 ``action`` 이 ``"store"`` 뿐인 것
+    (``store_true`` 같은 다른 action 은 기본값이 따로 있다). 위치 인자는 안 주면 argparse 가 멈추니 뺀다.
+    """
+    def const(node: "ast.expr | None", value: object) -> bool:
+        return isinstance(node, ast.Constant) and node.value == value and type(node.value) is type(value)
+
+    out: set[str] = set()
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "add_argument"):
+            continue
+        flags = [a.value for a in n.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+        if not flags or not all(f.startswith("-") for f in flags):
+            continue
+        kw = {k.arg: k.value for k in n.keywords if k.arg}
+        if ("action" in kw and not const(kw["action"], "store")) or const(kw.get("required"), True):
+            continue
+        if "default" in kw and not const(kw["default"], None):
+            continue
+        dest = kw.get("dest")
+        if isinstance(dest, ast.Constant) and isinstance(dest.value, str):
+            out.add(dest.value)
+        else:
+            flag = next((f for f in flags if f.startswith("--")), flags[0])
+            out.add(flag.lstrip("-").replace("-", "_"))
+    return out
+
+
+def _end_may_be_none(end: ast.expr, cli_none: set[str]) -> bool:
+    """``end=None`` 이거나, ``end=args.<x>`` 인데 ``--x`` 가 안 주면 ``None`` 인 선택 인자다(:func:`_cli_options_defaulting_to_none`)."""
+    if isinstance(end, ast.Constant):
+        return end.value is None
+    return isinstance(end, ast.Attribute) and isinstance(end.value, ast.Name) and end.attr in cli_none
+
+
 def _pipeline_problem(tree: ast.Module, gate, names: _Names, calls: list[ast.Call]) -> "str | None":
     """파일 하나의 선언 위반 사유. 문제 없으면 ``None``. ``calls`` 는 파일의 호출 전부(:func:`_call_nodes`)."""
     library = _module_constant(tree, "PIPELINE_LIBRARY")
@@ -841,8 +878,16 @@ def _pipeline_problem(tree: ast.Module, gate, names: _Names, calls: list[ast.Cal
                 "앞 단계로 적으면 게이트가 비어 버린다.")
     if problem:
         return problem
-    if any(names.name(n) == "read_prices" and not any(k.arg == "end" for k in n.keywords) for n in calls):
-        return "read_prices 에 end= 가 없다 — 2026-09-14~ 애프터마켓 오염 구간까지 읽는다(docs/PIPELINE.md 2단계)."
+    cli_none = _cli_options_defaulting_to_none(tree)
+    for n in calls:
+        if names.name(n) != "read_prices":
+            continue
+        end = next((k.value for k in n.keywords if k.arg == "end"), None)
+        if end is None:
+            return "read_prices 에 end= 가 없다 — 2026-09-14~ 애프터마켓 오염 구간까지 읽는다(docs/PIPELINE.md 2단계)."
+        if _end_may_be_none(end, cli_none):
+            return (f"read_prices 의 end={ast.unparse(end)} 가 None 일 수 있다 — None 이면 표 전체, "
+                    "2026-09-14~ 애프터마켓 오염 구간까지 읽는다(docs/PIPELINE.md 2단계). 날짜를 준다.")
     entry = next((n.body for n in tree.body if _is_main_guard(n)), None)
     if entry is None:
         return "PIPELINE 을 선언했는데 __main__ 진입점이 없다 — 러너가 아니면 PIPELINE_LIBRARY 를 적는다."
