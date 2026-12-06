@@ -60,7 +60,11 @@ target-version = "py311"
 [tool.ruff.lint]
 # 룰셋을 명시한다 — ruff 기본 선택은 릴리스마다 넓어지므로, 그대로 두면 코드를 건드리지
 # 않아도 CI가 갑자기 빨개진다(0.16에서 실제 발생). dev extra의 ruff 핀과 한 쌍이다.
-select = ["E4", "E7", "E9", "F"]
+# PLW1514: open()·read_text()·write_text() 에 encoding 을 빠뜨리면 Windows(cp949·cp1252)에서 한글 파일이 UnicodeDecodeError 로 죽는다.
+select = ["E4", "E7", "E9", "F", "PLW1514"]
+# PLW1514 는 ruff 0.16 에서 아직 preview 규칙이라 preview 를 켜야 동작한다. explicit-preview-rules 로 select 에 코드를 정확히 적은 preview 규칙만 켠다.
+preview = true
+explicit-preview-rules = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

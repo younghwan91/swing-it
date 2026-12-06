@@ -153,7 +153,7 @@ def _rows(path: Path) -> list[dict]:
     """
     if not path.exists():
         return []
-    with path.open() as fh:
+    with path.open(encoding="utf-8") as fh:
         return [json.loads(line) for line in fh if line.strip()]
 
 
@@ -385,10 +385,10 @@ def cmd_sample(args: argparse.Namespace) -> None:
         sys.exit(f"sample 은 Haiku 4.5 판정 캐시로 층화한다 — {CACHE45_ARCHIVE} 에서 universe_v2.jsonl 을 풀어 "
                  "--cache45 로 넘겨라(표본은 이미 뽑혀 있어 보통 다시 돌릴 일이 없다)")
     v45 = {}
-    for line in Path(args.cache45).open():
+    for line in Path(args.cache45).open(encoding="utf-8"):
         r = json.loads(line)
         v45[r["key"]] = r["v2"]
-    pairs = [json.loads(line) for line in Path(args.pairs).open()]
+    pairs = [json.loads(line) for line in Path(args.pairs).open(encoding="utf-8")]
     pairs = [p for p in pairs if p["key"] in v45 and "2026-03" <= p["day"][:7] <= "2026-09"]
     rng = random.Random(args.seed)
     main = [p for p in pairs if v45[p["key"]]["subject"] == "main"]

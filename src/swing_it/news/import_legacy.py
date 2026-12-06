@@ -88,7 +88,7 @@ def load_jsonl(path: Path | None) -> list[dict]:
     """
     if not path or not Path(path).exists():
         return []
-    return [json.loads(line) for line in Path(path).open() if line.strip()]
+    return [json.loads(line) for line in Path(path).open(encoding="utf-8") if line.strip()]
 
 
 def batch_index(state_paths: list[Path]) -> tuple[dict[str, list[tuple]], dict[str, dt.datetime]]:
@@ -103,7 +103,7 @@ def batch_index(state_paths: list[Path]) -> tuple[dict[str, list[tuple]], dict[s
     by_key: dict[str, list[tuple]] = {}
     submitted: dict[str, dt.datetime] = {}
     for p in state_paths:
-        s = json.loads(Path(p).read_text())
+        s = json.loads(Path(p).read_text(encoding="utf-8"))
         batches = list(s.get("batches", [])) + [b for h in s.get("history", []) for b in h.get("batches", [])]
         for b in batches:
             at = _ts(b["submitted_at"])
@@ -201,7 +201,7 @@ def scan_pairs(paths: list[Path], keys: set[str]) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     prefixes = {k[:36] for k in keys}
     for path in paths:
-        with Path(path).open() as fh:
+        with Path(path).open(encoding="utf-8") as fh:
             for line in fh:
                 if line[9:45] not in prefixes:  # '{"key": "<uuid>' — 빠른 사전 필터, 아래서 정확히 확인
                     continue
