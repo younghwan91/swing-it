@@ -1,0 +1,22 @@
+# TEMPORARY (#28): regenerate uv.lock in CI because the local machine must not run package tooling.
+# Removed in the same PR once the artifact is committed.
+name: tmp-uv-lock
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip uv
+      - run: uv --version && uv lock && git diff --stat uv.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uv-lock
+          path: uv.lock
