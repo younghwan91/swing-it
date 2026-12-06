@@ -87,7 +87,8 @@ API = "https://api.anthropic.com"
 REPO = Path(__file__).resolve().parents[3]
 #: 판정 작업 상태(정본은 DB 원장): judge_runs/<judge>/{judgments.jsonl, errors.jsonl, <run>.state.json,
 #: <run>.batches.log, <run>.usage.jsonl}. judgments/errors 는 judge 단위(재판정 건너뛰기), 나머지는 런 단위.
-RUNS = Path("data/eval/judge_runs")
+#: REPO 기준 절대경로 — cwd 상대였을 때 레포 밖에서 실행하면 캐시를 못 찾아 이미 판정한 쌍을 다시 제출·과금했다.
+RUNS = REPO / "data" / "eval" / "judge_runs"
 #: 사전등록(수정 1)이 고정한 보충. data/eval/persistence_swing/prompts/r3.txt 와 바이트 동일.
 ADDENDUM = REPO / "research" / "logs" / "news_persistence_swing" / "prompt_r3.txt"
 MODEL = DEFAULT_MODEL
