@@ -1,0 +1,641 @@
+{
+ "T4_A2_delisting_exit_legs": [
+  {
+   "code": "099660",
+   "decision_date": "2018-07-03",
+   "entry_date": "2018-07-04",
+   "scheduled_exit_date": "2018-08-02",
+   "close_entry": 86.0,
+   "exit_close_used": 57.0,
+   "exit_close_date": "2018-07-06",
+   "leg_return": -0.33720930232558144,
+   "signal": -24.432075436020263,
+   "signal_pct_rank": 0.014184397163120567,
+   "in_book": false,
+   "n_eligible": 423
+  },
+  {
+   "code": "130960",
+   "decision_date": "2018-07-03",
+   "entry_date": "2018-07-04",
+   "scheduled_exit_date": "2018-08-02",
+   "close_entry": 98900.0,
+   "exit_close_used": 98900.0,
+   "exit_close_date": "2018-07-17",
+   "leg_return": 0.0,
+   "signal": 0.007289071412227145,
+   "signal_pct_rank": 0.508274231678487,
+   "in_book": true,
+   "n_eligible": 423
+  },
+  {
+   "code": "036490",
+   "decision_date": "2021-11-29",
+   "entry_date": "2021-11-30",
+   "scheduled_exit_date": "2021-12-29",
+   "close_entry": 402900.0,
+   "exit_close_used": 402900.0,
+   "exit_close_date": "2021-12-24",
+   "leg_return": 0.0,
+   "signal": 0.5517848536633627,
+   "signal_pct_rank": 0.5358361774744027,
+   "in_book": true,
+   "n_eligible": 586
+  },
+  {
+   "code": "041140",
+   "decision_date": "2022-04-04",
+   "entry_date": "2022-04-05",
+   "scheduled_exit_date": "2022-05-04",
+   "close_entry": 25400.0,
+   "exit_close_used": 25400.0,
+   "exit_close_date": "2022-04-14",
+   "leg_return": 0.0,
+   "signal": 5.853640803313166,
+   "signal_pct_rank": 0.9008695652173913,
+   "in_book": true,
+   "n_eligible": 575
+  },
+  {
+   "code": "131390",
+   "decision_date": "2022-11-07",
+   "entry_date": "2022-11-08",
+   "scheduled_exit_date": "2022-12-07",
+   "close_entry": 20750.0,
+   "exit_close_used": 20750.0,
+   "exit_close_date": "2022-11-28",
+   "leg_return": 0.0,
+   "signal": -1.2568641731006862,
+   "signal_pct_rank": 0.125,
+   "in_book": false,
+   "n_eligible": 376
+  },
+  {
+   "code": "091990",
+   "decision_date": "2023-12-13",
+   "entry_date": "2023-12-14",
+   "scheduled_exit_date": "2024-01-17",
+   "close_entry": 80400.0,
+   "exit_close_used": 75900.0,
+   "exit_close_date": "2024-01-11",
+   "leg_return": -0.05597014925373134,
+   "signal": -0.6744078384947253,
+   "signal_pct_rank": 0.3276595744680851,
+   "in_book": false,
+   "n_eligible": 470
+  },
+  {
+   "code": "010620",
+   "decision_date": "2025-12-10",
+   "entry_date": "2025-12-11",
+   "scheduled_exit_date": "2026-01-14",
+   "close_entry": 223000.0,
+   "exit_close_used": 223000.0,
+   "exit_close_date": "2025-12-12",
+   "leg_return": 0.0,
+   "signal": 69.20650328335789,
+   "signal_pct_rank": 0.9957894736842106,
+   "in_book": true,
+   "n_eligible": 475
+  },
+  {
+   "code": "450140",
+   "decision_date": "2025-12-10",
+   "entry_date": "2025-12-11",
+   "scheduled_exit_date": "2026-01-14",
+   "close_entry": 8480.0,
+   "exit_close_used": 7290.0,
+   "exit_close_date": "2026-01-06",
+   "leg_return": -0.1403301886792453,
+   "signal": 8.753715516303426,
+   "signal_pct_rank": 0.9452631578947368,
+   "in_book": true,
+   "n_eligible": 475
+  },
+  {
+   "code": "042670",
+   "decision_date": "2026-01-13",
+   "entry_date": "2026-01-14",
+   "scheduled_exit_date": "2026-02-12",
+   "close_entry": 13800.0,
+   "exit_close_used": 13800.0,
+   "exit_close_date": "2026-01-23",
+   "leg_return": 0.0,
+   "signal": 3.636129280209187,
+   "signal_pct_rank": 0.8726937269372693,
+   "in_book": true,
+   "n_eligible": 542
+  }
+ ],
+ "T4_ALL_delisting_exit_legs": [
+  {
+   "code": "099660",
+   "decision_date": "2018-07-03",
+   "entry_date": "2018-07-04",
+   "scheduled_exit_date": "2018-08-02",
+   "close_entry": 86.0,
+   "exit_close_used": 57.0,
+   "exit_close_date": "2018-07-06",
+   "leg_return": -0.33720930232558144,
+   "signal": -24.432075436020263,
+   "signal_pct_rank": 0.014184397163120567,
+   "in_book": false,
+   "n_eligible": 423
+  },
+  {
+   "code": "130960",
+   "decision_date": "2018-07-03",
+   "entry_date": "2018-07-04",
+   "scheduled_exit_date": "2018-08-02",
+   "close_entry": 98900.0,
+   "exit_close_used": 98900.0,
+   "exit_close_date": "2018-07-17",
+   "leg_return": 0.0,
+   "signal": 0.007289071412227145,
+   "signal_pct_rank": 0.508274231678487,
+   "in_book": true,
+   "n_eligible": 423
+  },
+  {
+   "code": "036490",
+   "decision_date": "2021-11-29",
+   "entry_date": "2021-11-30",
+   "scheduled_exit_date": "2021-12-29",
+   "close_entry": 402900.0,
+   "exit_close_used": 402900.0,
+   "exit_close_date": "2021-12-24",
+   "leg_return": 0.0,
+   "signal": 0.5517848536633627,
+   "signal_pct_rank": 0.5325342465753424,
+   "in_book": true,
+   "n_eligible": 584
+  },
+  {
+   "code": "041140",
+   "decision_date": "2022-04-04",
+   "entry_date": "2022-04-05",
+   "scheduled_exit_date": "2022-05-04",
+   "close_entry": 25400.0,
+   "exit_close_used": 25400.0,
+   "exit_close_date": "2022-04-14",
+   "leg_return": 0.0,
+   "signal": 5.853640803313166,
+   "signal_pct_rank": 0.9008695652173913,
+   "in_book": true,
+   "n_eligible": 575
+  },
+  {
+   "code": "131390",
+   "decision_date": "2022-11-07",
+   "entry_date": "2022-11-08",
+   "scheduled_exit_date": "2022-12-07",
+   "close_entry": 20750.0,
+   "exit_close_used": 20750.0,
+   "exit_close_date": "2022-11-28",
+   "leg_return": 0.0,
+   "signal": -1.2568641731006862,
+   "signal_pct_rank": 0.125,
+   "in_book": false,
+   "n_eligible": 376
+  },
+  {
+   "code": "091990",
+   "decision_date": "2023-12-13",
+   "entry_date": "2023-12-14",
+   "scheduled_exit_date": "2024-01-17",
+   "close_entry": 80400.0,
+   "exit_close_used": 75900.0,
+   "exit_close_date": "2024-01-11",
+   "leg_return": -0.05597014925373134,
+   "signal": -0.6744078384947253,
+   "signal_pct_rank": 0.3304904051172708,
+   "in_book": false,
+   "n_eligible": 469
+  },
+  {
+   "code": "010620",
+   "decision_date": "2025-12-10",
+   "entry_date": "2025-12-11",
+   "scheduled_exit_date": "2026-01-14",
+   "close_entry": 223000.0,
+   "exit_close_used": 223000.0,
+   "exit_close_date": "2025-12-12",
+   "leg_return": 0.0,
+   "signal": 69.20650328335789,
+   "signal_pct_rank": 0.9957716701902748,
+   "in_book": true,
+   "n_eligible": 473
+  },
+  {
+   "code": "450140",
+   "decision_date": "2025-12-10",
+   "entry_date": "2025-12-11",
+   "scheduled_exit_date": "2026-01-14",
+   "close_entry": 8480.0,
+   "exit_close_used": 7290.0,
+   "exit_close_date": "2026-01-06",
+   "leg_return": -0.1403301886792453,
+   "signal": 8.753715516303426,
+   "signal_pct_rank": 0.945031712473573,
+   "in_book": true,
+   "n_eligible": 473
+  },
+  {
+   "code": "042670",
+   "decision_date": "2026-01-13",
+   "entry_date": "2026-01-14",
+   "scheduled_exit_date": "2026-02-12",
+   "close_entry": 13800.0,
+   "exit_close_used": 13800.0,
+   "exit_close_date": "2026-01-23",
+   "leg_return": 0.0,
+   "signal": 3.636129280209187,
+   "signal_pct_rank": 0.8743068391866913,
+   "in_book": true,
+   "n_eligible": 541
+  }
+ ],
+ "T4_monthly_BASE": [
+  {
+   "month": "2017-11",
+   "pead_longonly_excess_net": -0.0008762666430663923,
+   "market_proxy": 0.0780925004647508,
+   "hedged": 0.07721623382168441
+  },
+  {
+   "month": "2019-10",
+   "pead_longonly_excess_net": 7.245031496738719e-05,
+   "market_proxy": 0.02877013660341632,
+   "hedged": -0.002045208691026087
+  },
+  {
+   "month": "2020-08",
+   "pead_longonly_excess_net": -0.007763797172058884,
+   "market_proxy": 0.0769189424702732,
+   "hedged": -0.011051992760869558
+  },
+  {
+   "month": "2021-03",
+   "pead_longonly_excess_net": 0.008283695575238337,
+   "market_proxy": 0.08310406560645256,
+   "hedged": 0.0072146570138730826
+  },
+  {
+   "month": "2021-07",
+   "pead_longonly_excess_net": -0.0068862663520223855,
+   "market_proxy": 0.004132944594804844,
+   "hedged": -0.007412034055646622
+  },
+  {
+   "month": "2022-09",
+   "pead_longonly_excess_net": 0.00885128587647066,
+   "market_proxy": -0.15447401634913327,
+   "hedged": 0.009464488016990624
+  },
+  {
+   "month": "2023-01",
+   "pead_longonly_excess_net": -0.018783578203065088,
+   "market_proxy": 0.10204787983630337,
+   "hedged": -0.019624440655556158
+  },
+  {
+   "month": "2023-03",
+   "pead_longonly_excess_net": 0.008597145376469717,
+   "market_proxy": 0.06232853274026806,
+   "hedged": 0.008116559383248331
+  },
+  {
+   "month": "2024-07",
+   "pead_longonly_excess_net": -0.00540615889036522,
+   "market_proxy": -0.04654923745813022,
+   "hedged": -0.005960081209997865
+  },
+  {
+   "month": "2024-08",
+   "pead_longonly_excess_net": -0.0018204916730806264,
+   "market_proxy": -0.044626447092919075,
+   "hedged": -0.002315333614803336
+  },
+  {
+   "month": "2024-12",
+   "pead_longonly_excess_net": -0.002972743269243905,
+   "market_proxy": 0.0048565207976127844,
+   "hedged": -0.0035057344087191895
+  },
+  {
+   "month": "2025-04",
+   "pead_longonly_excess_net": 0.018227548066078514,
+   "market_proxy": 0.06676225293427307,
+   "hedged": 0.01769251126620322
+  },
+  {
+   "month": "2025-08",
+   "pead_longonly_excess_net": -0.0050074071424413,
+   "market_proxy": 0.004299545812961103,
+   "hedged": -0.005565656804470319
+  },
+  {
+   "month": "2025-11",
+   "pead_longonly_excess_net": -0.024512069339447717,
+   "market_proxy": -0.005297894354342136,
+   "hedged": -0.0250389800763095
+  },
+  {
+   "month": "2026-07",
+   "pead_longonly_excess_net": -0.0005418723712135032,
+   "market_proxy": -0.17492039923238567,
+   "hedged": -0.0004220866940556067
+  }
+ ],
+ "T4_monthly_ALL_without_A2": [
+  {
+   "month": "2017-11",
+   "pead_longonly_excess_net": -0.0008762666430663923,
+   "market_proxy": 0.055584504238622934,
+   "hedged": 0.05470823759555654
+  },
+  {
+   "month": "2019-10",
+   "pead_longonly_excess_net": -0.0028166064682499936,
+   "market_proxy": 0.007053945386358729,
+   "hedged": -0.003760961744929651
+  },
+  {
+   "month": "2020-08",
+   "pead_longonly_excess_net": -0.007963427000063139,
+   "market_proxy": 0.04983245803296077,
+   "hedged": -0.01020069553282553
+  },
+  {
+   "month": "2021-03",
+   "pead_longonly_excess_net": 0.007480331163566278,
+   "market_proxy": 0.05470536163644568,
+   "hedged": 0.006475188712657953
+  },
+  {
+   "month": "2021-07",
+   "pead_longonly_excess_net": -0.0072405246020582625,
+   "market_proxy": -0.01945421904375788,
+   "hedged": -0.007750262627217803
+  },
+  {
+   "month": "2022-09",
+   "pead_longonly_excess_net": -0.0027233879972911046,
+   "market_proxy": -0.1766380189486938,
+   "hedged": -0.0012329966879021104
+  },
+  {
+   "month": "2023-01",
+   "pead_longonly_excess_net": -0.02209432698337188,
+   "market_proxy": 0.07033575890594879,
+   "hedged": -0.023560264966061117
+  },
+  {
+   "month": "2023-03",
+   "pead_longonly_excess_net": 0.008887618974865896,
+   "market_proxy": 0.033089018193002806,
+   "hedged": 0.008078307147025232
+  },
+  {
+   "month": "2024-07",
+   "pead_longonly_excess_net": -0.005335375832855482,
+   "market_proxy": -0.06804635099541267,
+   "hedged": -0.005385376611041215
+  },
+  {
+   "month": "2024-08",
+   "pead_longonly_excess_net": -0.0017783787337541934,
+   "market_proxy": -0.067367473338656,
+   "hedged": -0.0017496342114705632
+  },
+  {
+   "month": "2024-12",
+   "pead_longonly_excess_net": -0.0016973629887426789,
+   "market_proxy": -0.015075353525081825,
+   "hedged": -0.002129046245577103
+  },
+  {
+   "month": "2025-04",
+   "pead_longonly_excess_net": 0.02114053979165087,
+   "market_proxy": 0.02741417329812368,
+   "hedged": 0.020420479111460714
+  },
+  {
+   "month": "2025-08",
+   "pead_longonly_excess_net": -0.0051067303977653244,
+   "market_proxy": -0.014143407195489122,
+   "hedged": -0.005481252065556396
+  },
+  {
+   "month": "2025-11",
+   "pead_longonly_excess_net": -0.024761547633690206,
+   "market_proxy": -0.017958313059367903,
+   "hedged": -0.0251666378667799
+  },
+  {
+   "month": "2026-07",
+   "pead_longonly_excess_net": -0.0008296433870063069,
+   "market_proxy": -0.18374752915805936,
+   "hedged": -0.00015571239263986736
+  }
+ ],
+ "T4_monthly_ALL": [
+  {
+   "month": "2017-11",
+   "pead_longonly_excess_net": -0.0008762666430663923,
+   "market_proxy": 0.055584504238622934,
+   "hedged": 0.05470823759555654
+  },
+  {
+   "month": "2019-10",
+   "pead_longonly_excess_net": -0.0028166064682499936,
+   "market_proxy": 0.007053945386358729,
+   "hedged": -0.003758240297241597
+  },
+  {
+   "month": "2020-08",
+   "pead_longonly_excess_net": -0.007963427000063139,
+   "market_proxy": 0.04983245803296077,
+   "hedged": -0.010186870602125107
+  },
+  {
+   "month": "2021-03",
+   "pead_longonly_excess_net": 0.007480331163566278,
+   "market_proxy": 0.05470536163644568,
+   "hedged": 0.006489348783241568
+  },
+  {
+   "month": "2021-07",
+   "pead_longonly_excess_net": -0.0072405246020582625,
+   "market_proxy": -0.01945421904375788,
+   "hedged": -0.0077551851860087825
+  },
+  {
+   "month": "2022-09",
+   "pead_longonly_excess_net": -0.0027233879972911046,
+   "market_proxy": -0.1766380189486938,
+   "hedged": -0.0012689363128725872
+  },
+  {
+   "month": "2023-01",
+   "pead_longonly_excess_net": -0.02209432698337188,
+   "market_proxy": 0.07033575890594879,
+   "hedged": -0.023548007471673058
+  },
+  {
+   "month": "2023-03",
+   "pead_longonly_excess_net": 0.008887618974865896,
+   "market_proxy": 0.033089018193002806,
+   "hedged": 0.008084152851303004
+  },
+  {
+   "month": "2024-07",
+   "pead_longonly_excess_net": -0.005335375832855482,
+   "market_proxy": -0.06804635099541267,
+   "hedged": -0.0053951614485721056
+  },
+  {
+   "month": "2024-08",
+   "pead_longonly_excess_net": -0.0017783787337541934,
+   "market_proxy": -0.067367473338656,
+   "hedged": -0.0017590817025783106
+  },
+  {
+   "month": "2024-12",
+   "pead_longonly_excess_net": -0.0016973629887426789,
+   "market_proxy": -0.015075353525081825,
+   "hedged": -0.0021309647723910113
+  },
+  {
+   "month": "2025-04",
+   "pead_longonly_excess_net": 0.02114053979165087,
+   "market_proxy": 0.02741417329812368,
+   "hedged": 0.02042405450192182
+  },
+  {
+   "month": "2025-08",
+   "pead_longonly_excess_net": -0.0051067303977653244,
+   "market_proxy": -0.014143407195489122,
+   "hedged": -0.005483000994010881
+  },
+  {
+   "month": "2025-11",
+   "pead_longonly_excess_net": -0.024761547633690206,
+   "market_proxy": -0.017958313059367903,
+   "hedged": -0.025168880760931697
+  },
+  {
+   "month": "2026-07",
+   "pead_longonly_excess_net": -0.0008296433870063069,
+   "market_proxy": -0.18374752915805936,
+   "hedged": -0.0002401305685551247
+  }
+ ],
+ "M9_adv_flips": [
+  {
+   "code": "226950",
+   "date": "2021-12-09",
+   "trade_value_today": 31698.0,
+   "adv20_incl_today": 5376.75,
+   "adv20_excl_today": 3980.7
+  },
+  {
+   "code": "092200",
+   "date": "2023-05-15",
+   "trade_value_today": 3825.0,
+   "adv20_incl_today": 4715.35,
+   "adv20_excl_today": 5158.85
+  },
+  {
+   "code": "066980",
+   "date": "2021-03-30",
+   "trade_value_today": 8047.0,
+   "adv20_incl_today": 5009.95,
+   "adv20_excl_today": 4762.8
+  },
+  {
+   "code": "452200",
+   "date": "2026-05-12",
+   "trade_value_today": 49860.0,
+   "adv20_incl_today": 6865.3,
+   "adv20_excl_today": 4377.45
+  },
+  {
+   "code": "001250",
+   "date": "2024-11-06",
+   "trade_value_today": 3680.0,
+   "adv20_incl_today": 4840.2,
+   "adv20_excl_today": 5017.9
+  },
+  {
+   "code": "033830",
+   "date": "2021-07-21",
+   "trade_value_today": 518.0,
+   "adv20_incl_today": 4468.85,
+   "adv20_excl_today": 5096.25
+  },
+  {
+   "code": "003010",
+   "date": "2022-11-01",
+   "trade_value_today": 5878.0,
+   "adv20_incl_today": 5063.7,
+   "adv20_excl_today": 4934.0
+  },
+  {
+   "code": "110990",
+   "date": "2023-08-31",
+   "trade_value_today": 2852.0,
+   "adv20_incl_today": 4940.2,
+   "adv20_excl_today": 5036.2
+  },
+  {
+   "code": "079980",
+   "date": "2021-05-18",
+   "trade_value_today": 2554.0,
+   "adv20_incl_today": 4752.2,
+   "adv20_excl_today": 5523.65
+  },
+  {
+   "code": "049630",
+   "date": "2017-02-21",
+   "trade_value_today": 1408.0,
+   "adv20_incl_today": 5024.9,
+   "adv20_excl_today": 4991.35
+  },
+  {
+   "code": "033230",
+   "date": "2021-07-09",
+   "trade_value_today": 134908.0,
+   "adv20_incl_today": 7858.65,
+   "adv20_excl_today": 1157.7
+  },
+  {
+   "code": "226320",
+   "date": "2022-10-20",
+   "trade_value_today": 4538.0,
+   "adv20_incl_today": 4455.05,
+   "adv20_excl_today": 5198.75
+  },
+  {
+   "code": "053690",
+   "date": "2025-08-25",
+   "trade_value_today": 2293.0,
+   "adv20_incl_today": 5067.1,
+   "adv20_excl_today": 4990.1
+  },
+  {
+   "code": "008420",
+   "date": "2018-07-23",
+   "trade_value_today": 887.0,
+   "adv20_incl_today": 4537.75,
+   "adv20_excl_today": 5161.05
+  },
+  {
+   "code": "131100",
+   "date": "2018-01-31",
+   "trade_value_today": 32116.0,
+   "adv20_incl_today": 5120.75,
+   "adv20_excl_today": 3856.95
+  }
+ ]
+}

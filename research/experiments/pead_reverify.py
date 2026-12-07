@@ -79,6 +79,9 @@ T1_COSTS = {"0": 0.0, "1x": RT_1X, "2x": 2 * RT_1X}
 N_TRANCHES = BASELINE["horizon"] // BASELINE["step"]
 CONTAM_FROM = "2024-01-01"  # 봉인 구간 — "오염, 증거 아님"
 N_SAMPLES = 15
+# 바 4·5 부호 판정의 0 허용오차(MDD 변화, 비율). 손 안 댄 창의 MDD 변화가 −1.1e-16 같은 부동소수점 잡음일 때
+# np.sign 이 −1 을 내 A2 바 5 가 "충족"으로 찍혔다(정정 RV-2, REVIEW_RV2 M1). 1e-9 = 0.0000001%p.
+SIGN_TOL = 1e-9
 EARN_COLS = ("code", "period", "avail_date", "knowledge_date", "netinc", "netinc_prior")
 T3_KW = dict(horizon=60, adv_floor=20000.0, n_regimes=4)
 T4_MIN_NAMES = 30         # pead_backtest 기본값(T4 는 넘기지 않는다)
@@ -467,8 +470,8 @@ def t4_arm(prices, panel, adv_excl: bool, *, cost: float = T4_COST, delisting_ex
 
     b1, b2 = bar12(res)
     c1, c2 = bar12(res2)
-    s4 = np.sign([parts["first_half"]["mdd_delta"], parts["second_half"]["mdd_delta"]])
-    s5 = np.sign([parts["explore"]["mdd_delta"], parts["held_out"]["mdd_delta"]])
+    s4 = tol_sign([parts["first_half"]["mdd_delta"], parts["second_half"]["mdd_delta"]])
+    s5 = tol_sign([parts["explore"]["mdd_delta"], parts["held_out"]["mdd_delta"]])
     always, switched = row("always-on", res["always"]), row("switch", res["switched"])
     return {
         "always_on": {k: always[k] for k in ("n", "ann_ret", "ann_vol", "sharpe", "mdd", "nw_t")},
@@ -487,6 +490,12 @@ def t4_arm(prices, panel, adv_excl: bool, *, cost: float = T4_COST, delisting_ex
                  "4_both_improve": bool((s4 > 0).all()), "5_both_improve": bool((s5 > 0).all())},
         "_daily_mkt": daily_mkt, "_book": book, "_pe_lo": pe_lo,
     }
+
+
+def tol_sign(values, tol: float = SIGN_TOL) -> np.ndarray:
+    """``np.sign`` 과 같되 ``|x| < tol`` 은 0 으로 본다(바 4·5 의 같은 부호 판정용)."""
+    v = np.asarray(values, dtype=float)
+    return np.where(np.abs(v) < tol, 0.0, np.sign(v))
 
 
 def t4_arms(y_base, y_strict, *, a2: bool) -> dict:
