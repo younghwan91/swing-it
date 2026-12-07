@@ -15,7 +15,7 @@
   `news/judgments_db`(→ `judges`·`article_judgments`), SQLite `init_db`. 그 밖의 코드는 DB 에 쓰지 않는다.
 - `storage.py`·`price_adjust.py`·`pipeline/checks.py` 는 운영 마운트가 import 한다. 이 셋에 무거운 import 를 모듈 최상단에 더하지 않는다
   (`storage.py:491` 의 지연 import 가 그 이유다).
-- krx-quant-core 는 `==0.7.0` 핀. 핀에 없는 층(portfolio·risk·impact)은 `core_layers.core_layer()` 로만 지연 로드한다.
+- krx-quant-core 는 `==0.10.0` 핀(2026-12-08, 0.7.0 에서 올림). portfolio·risk·impact 층은 0.10.0 에 있지만 옛 환경에서 죽지 않도록 `core_layers.core_layer()` 로만 지연 로드한다.
 
 ## 코드 컨벤션·금지 패턴
 - 파일마다 `from __future__ import annotations`. 주석·docstring 은 한국어가 기본. 선택 의존(psycopg2·optuna·numba·cvxpy)은 함수 안에서

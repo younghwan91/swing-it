@@ -25,7 +25,7 @@
 | — | src 의 `end` 없는 `read_prices` | P1 | news | `src/swing_it/news/pairs.py:450` | `end=hi_day`, 린트 (k) 가 `end=None` 도 위반으로 | [#19](https://github.com/younghwan91/swing-it/issues/19) | 닫힘 |
 | M1 | `market_cap_asof[_bulk]` 원 종가·`knowledge_date` | P1 | storage | `src/swing_it/storage.py:987-1129` | `supply_demand.close` + `knowledge_date` as-of, 재검증 동반 | [#20](https://github.com/younghwan91/swing-it/issues/20) | 닫힘 |
 | M8 | `recommend_holdings` 최신 주식수 | P1 | strategies | `src/swing_it/strategies/pead.py:292` | `asof` 이하 주식수로 as-of 조인 | [#20](https://github.com/younghwan91/swing-it/issues/20) | 닫힘 |
-| M9 | hedge ADV 가 당일 포함 | P1 | strategies | `src/swing_it/strategies/hedge.py:75` | `shift(1)` 스위치 + 재검증 | [#21](https://github.com/younghwan91/swing-it/issues/21) | 진행 — A2 판정 끝(정정 RV-2: T3 유지·T4 NO-GO), PyPI 0.10.0 핀 올림만 남음 |
+| M9 | hedge ADV 가 당일 포함 | P1 | strategies | `src/swing_it/strategies/hedge.py:75` | `shift(1)` 스위치 + 재검증 | [#21](https://github.com/younghwan91/swing-it/issues/21) | 닫힘 — A2 판정(정정 RV-2: T3 유지·T4 NO-GO), 핀 `==0.10.0` |
 | M2 | `connect()` 읽기 전용 아님, 타임아웃 없음 | P1 | storage | `src/swing_it/storage.py:266-290` | 쓰기 두 곳 `readonly=False` 명시 → 기본 `readonly=True`, `connect_timeout` | [#22](https://github.com/younghwan91/swing-it/issues/22) | 닫힘 — 2026-12-07 daily_price_adjust 실행 성공(5,924,075행 upsert) |
 | A5 | 린트 (d)(f)(g)(h) 위반 주입 시험 없음 | P2 | CI 린트 | `scripts/check_guardrails.py:136, 244` 외 | 규칙별 주입·거짓 양성 시험, (d)(g) 여러 줄·JOIN·`daily_bars_raw` | [#23](https://github.com/younghwan91/swing-it/issues/23) | 닫힘 |
 | M5 | 변이 시험이 작업 트리를 제자리 수정 | P2 | scripts | `scripts/check_pipeline_mutations.py:60-71, 86` | 임시 사본에서 변이 | [#24](https://github.com/younghwan91/swing-it/issues/24) | 닫힘 |
@@ -80,7 +80,7 @@
 M1([#20](https://github.com/younghwan91/swing-it/issues/20))도 `research/experiments/inst_flow_accel_gate.py` 의 숫자를 바꿀 수 있어 같은 규칙으로 재실행을 사전등록한다.
 
 두 재실행(#20 정정 IFA-2, #21 정정 RV-1)에서 위치 기반 리밸 격자가 패널 맨 앞의 ETF 전용 날짜 나흘에 밀린 것이 드러났다. 근본 수정·가드는 [#45](https://github.com/younghwan91/swing-it/issues/45).
-A1·A2 의 코드 위치는 krx-quant-core 라 그 레포의 릴리스와 핀(`==0.7.0`) 갱신이 먼저다.
+A1·A2 의 코드 위치는 krx-quant-core 라 그 레포의 릴리스와 핀(`==0.7.0`) 갱신이 먼저다. 2026-12-08 `==0.10.0` 으로 올렸다.
 
 ## 아키텍처 확장
 
