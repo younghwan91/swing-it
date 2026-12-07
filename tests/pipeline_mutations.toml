@@ -904,6 +904,14 @@ find = "    entry_lag: int = 0,"
 replace = "    entry_lag: int = 1,"
 
 [[mutation]]
+id = "rank-tilt-delisting-exit-forwarded-when-off"
+why = "기본 호출이 core 에 delisting_exit 를 넘기면 발표 수치 경로가 조용히 바뀌고, 그 인자가 없는 0.7.0 핀에서는 기본 호출부터 죽는다 — 재검증 A2 는 스위치로만 켠다(REVERIFY_PREREG A2)"
+guards = ["tests/test_reverify_switches.py::test_delisting_exit_reaches_core_only_when_switched_on"]
+file = "src/swing_it/strategies/pead.py"
+find = "    if not delisting_exit:\n        return {}\n"
+replace = "    if False:\n        return {}\n"
+
+[[mutation]]
 id = "market-proxy-adv-default-flipped"
 why = "시장 대용치 ADV 기본 정의가 바뀌면 regime·hedge 판정 숫자가 조용히 바뀐다 — 재검증은 스위치로만 켠다(REVERIFY_PREREG M9)"
 guards = ["tests/test_reverify_switches.py::test_market_proxy_default_keeps_the_same_day_adv"]
