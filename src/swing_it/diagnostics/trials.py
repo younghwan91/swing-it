@@ -13,7 +13,7 @@ Deflated Sharpe / t-haircut(``gate_report``)의 시행 수 ``N`` 을 사람이 �
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from krx_quant_core.stats import trials as _core
 from krx_quant_core.stats.trials import LEDGER_NAME, config_fingerprint
@@ -102,4 +102,4 @@ def read_trials(label: str, *, logs_dir: "Path | str | None" = None) -> list[dic
     Returns:
         원장 줄들(순서대로).
     """
-    return _core.read_trials(label, logs_dir=_logs_dir(logs_dir))
+    return cast("list[dict[str, Any]]", _core.read_trials(label, logs_dir=_logs_dir(logs_dir)))

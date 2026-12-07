@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -170,11 +170,11 @@ def pead_backtest(
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
     yoy, age = resolve_signal(earnings_panel, signal_panel, codes, dates)
-    return rank_tilt_backtest(
+    return cast("tuple[pd.DataFrame, dict]", rank_tilt_backtest(
         C, V, yoy, dates, horizon=horizon, adv_floor=adv_floor, adv_window=adv_window,
         cost_one_way=cost_one_way, min_names=min_names, start_index=start_index,
         fresh_days=fresh_days, long_only=long_only, borrow_cost_annual=borrow_cost_annual,
-        top_n=top_n, age=age, **dex)
+        top_n=top_n, age=age, **dex))
 
 
 def staggered_backtest(
@@ -264,10 +264,10 @@ def staggered_backtest(
         V = _lag_columns(V, entry_lag)
         if capm is not None:
             capm = _lag_columns(capm, entry_lag)
-    return staggered_tranche_backtest(
+    return cast("tuple[pd.DataFrame, dict]", staggered_tranche_backtest(
         C, V, sig_m, dates, horizon=horizon, step=step, top_n=top_n, adv_floor=adv_floor,
         adv_window=adv_window, start_index=start_index, min_names=min_names,
-        cap_array=capm, cap_rank=cap_rank, delisting_exit=delisting_exit)
+        cap_array=capm, cap_rank=cap_rank, delisting_exit=delisting_exit))
 
 
 def pead_rank_ic(
@@ -314,9 +314,9 @@ def pead_rank_ic(
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
     yoy, age = resolve_signal(earnings_panel, signal_panel, codes, dates)
-    return rank_ic(
+    return cast("dict", rank_ic(
         C, V, yoy, dates, horizon=horizon, adv_floor=adv_floor, adv_window=adv_window,
-        start_index=start_index, fresh_days=fresh_days, n_regimes=n_regimes, age=age, **dex)
+        start_index=start_index, fresh_days=fresh_days, n_regimes=n_regimes, age=age, **dex))
 
 
 def market_cap_panel(prices: pd.DataFrame, shares: pd.DataFrame) -> pd.DataFrame:

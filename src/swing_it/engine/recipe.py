@@ -14,6 +14,7 @@ adding a ``_run_*`` branch here, not a new accounting loop in a strategy file.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import cast
 
 import pandas as pd
 
@@ -91,7 +92,7 @@ def _run_cross_sectional(
     summaries: dict[str, dict] = {}
     for spec in config.arms:
         _, summary = rank_tilt_backtest(C, V, sig, dates, age=age, **spec.backtest_kwargs)
-        summaries[spec.name] = summary
+        summaries[spec.name] = cast(dict, summary)
         rows.append({"arm": spec.name, "n": summary["n"], "sharpe": summary["sharpe"],
                      "t_stat": summary["t_stat"], "cum_net": summary["cum_net"],
                      "hit_rate": summary["hit_rate"]})
