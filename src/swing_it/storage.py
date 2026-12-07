@@ -564,9 +564,16 @@ def read_periodic_filings(con: Any, until: str) -> pd.DataFrame:
 PRICE_TABLE = "daily_bars_adjusted"   # 분할조정. 백테스트는 원자료(daily_bars) 금지.
 _PRICE_READ_COLS = ("code", "date", "open", "high", "low", "close", "volume", "trade_value")
 
+# 가격 표에 같이 들어 있는 벤치마크 지수 ETF(KODEX 200TR·KODEX 200·KODEX 코스닥150). quant-airflow 가 2026-10-12
+# (3b0154f) 부터 `daily_bars` 에 넣는다. 069500·229200 은 2016-09-05 부터라 일반 종목(2016-09-09~)보다 나흘 앞서고,
+# `stocks`·`supply_demand` 에는 없다. 날짜열을 합집합으로 만드는 러너는 이 나흘만큼 위치 기반 격자가 밀리고(#45),
+# 거래대금 하한 유니버스에는 지수 ETF 가 섞인다. 빼려면 `read_prices(exclude_benchmarks=True)`.
+BENCHMARK_ETFS: tuple[str, ...] = ("278530", "069500", "229200")
+
 
 def read_prices(con: Any, *, cols: "tuple[str, ...] | None" = None,
-                table: str = PRICE_TABLE, require_delisted: bool = True, end: "str | None" = None) -> pd.DataFrame:
+                table: str = PRICE_TABLE, require_delisted: bool = True, end: "str | None" = None,
+                exclude_benchmarks: bool = False) -> pd.DataFrame:
     """백테스트용 가격 패널 — **상장폐지 종목 포함**을 로딩 시점에 검사한다.
 
     생존편향은 "가장 큰 숨은 인플레이터"인데(GUARDRAILS §3), 검증 스택은 넘겨받은
@@ -589,6 +596,11 @@ def read_prices(con: Any, *, cols: "tuple[str, ...] | None" = None,
 
             **기본값 정책.** ``None`` 은 옛 호출 그대로 표 전체다(오염 구간 포함). 옛 러너는 사전등록 창이 그 전에
             끝나고, 결과를 바꾸지 않으려고 놔뒀다. 파이프라인을 선언한 새 러너는 린트 (k) 가 ``end=`` 를 요구한다.
+        exclude_benchmarks: 참이면 :data:`BENCHMARK_ETFS` 행을 뺀다. ``code`` 를 뽑아야 한다.
+
+            **기본값 정책.** ``False`` 는 지금까지의 동작이다(ETF 포함). 2026-10-12 전의 판정은 ETF 없는 표로 냈고,
+            그 뒤의 실행은 ETF 가 섞인 표로 냈다. 어느 쪽이든 숫자를 조용히 바꾸지 않으려고 기본값을 두고, 새 사전등록에서
+            켠다(#45). 날짜열 앞쪽에 종목이 얇은 날이 남았는지는 :func:`leading_thin_dates` 로 본다.
 
     ``volume`` 은 수정주가 표에서도 **조정되지 않는다**. 분할 앞뒤로 이어지지 않으니 ADV 는 ``trade_value`` 만 쓴다.
 
@@ -599,11 +611,14 @@ def read_prices(con: Any, *, cols: "tuple[str, ...] | None" = None,
         CheckError: ``end`` 가 애프터마켓 오염 시작일(2026-09-14) 이상일 때(:func:`~swing_it.pipeline.checks.check_price_end`).
         AssertionError: ``require_delisted`` 인데 결과에 폐지 종목이 없거나, ``code`` 를 뽑지 않았거나,
             폐지 백필이 없는 표를 읽을 때(:func:`_assert_universe_has_delisted`).
+        ValueError: ``exclude_benchmarks`` 인데 ``cols`` 에 ``code`` 가 없을 때.
     """
     import pandas as pd
 
     from swing_it.pipeline.checks import check_price_end  # noqa: PLC0415 — 가격 조정 마운트가 이 모듈을 안 끌어오게 부를 때 import
 
+    if exclude_benchmarks and "code" not in (cols or _PRICE_READ_COLS):
+        raise ValueError("exclude_benchmarks 는 code 열이 있어야 거를 수 있다 — cols 에 code 를 넣어라")
     sel = ", ".join(cols or _PRICE_READ_COLS)
     tail, params = "", None
     if end is not None:
@@ -612,9 +627,44 @@ def read_prices(con: Any, *, cols: "tuple[str, ...] | None" = None,
         end = check_price_end(end).strftime("%Y-%m-%d")
         tail, params = f" WHERE date <= {'%s' if _is_pg(con) else '?'} ORDER BY code, date", (end,)
     df = pd.read_sql_query(f"SELECT {sel} FROM {table}{tail}", con, params=params)  # noqa: S608 — 컬럼·테이블은 모듈 상수
+    if exclude_benchmarks:
+        df = df[~df["code"].astype(str).isin(BENCHMARK_ETFS)].reset_index(drop=True)
     if require_delisted:
         _assert_universe_has_delisted(con, df, table=table, end=end)
     return df
+
+
+def leading_thin_dates(prices: pd.DataFrame, *, frac: float = 0.5) -> list:
+    """날짜열 맨 앞에서 종목 수가 얇은 날들 — 위치 기반 격자를 밀어내는 날짜(#45).
+
+    날짜열을 모든 종목 날짜의 합집합으로 만들고 ``START_INDEX`` 같은 위치로 격자를 잡으면, 맨 앞에 종목이 몇 개뿐인
+    날이 끼는 순간 격자 전체가 그만큼 밀린다. 2026-12-07 두 재실행(#20 정정 IFA-2, #21 정정 RV-1)이 벤치마크 ETF 만
+    있는 2016-09-05~08 나흘 때문에 4거래일 밀렸다. 이 함수는 판정하지 않고 그런 날을 돌려준다(리포터).
+
+    Args:
+        prices: ``code``·``date`` 열이 있는 롱 형식 가격(:func:`read_prices` 결과).
+        frac: 날짜별 종목 수가 전체 중앙값의 이 비율보다 작으면 얇다고 본다.
+
+    Returns:
+        정렬한 날짜열 맨 앞부터 이어지는 얇은 날짜의 목록(``prices["date"]`` 의 값 그대로). 첫 날이 얇지 않으면 빈 목록.
+
+    Raises:
+        ValueError: ``code``·``date`` 열이 없거나 ``frac`` 이 (0, 1] 밖일 때.
+    """
+    if not {"code", "date"} <= set(prices.columns):
+        raise ValueError("leading_thin_dates 는 code·date 열이 필요하다")
+    if not 0.0 < frac <= 1.0:
+        raise ValueError(f"frac 은 (0, 1] 이어야 한다: {frac!r}")
+    counts = prices.groupby("date")["code"].nunique().sort_index()
+    if counts.empty:
+        return []
+    floor = frac * float(counts.median())
+    out: list = []
+    for day, n in counts.items():
+        if n >= floor:
+            break
+        out.append(day)
+    return out
 
 
 def read_seam_sources(con: Any, codes: Sequence[str] | np.ndarray, dates: pd.DatetimeIndex,
