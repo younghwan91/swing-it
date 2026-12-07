@@ -46,7 +46,7 @@
 
 **11단계의 범위.** 전진 모니터링은 구현되지 않았다. 귀속은 백테스트 전용이다. core `load_risk_inputs` 가 `end` ≥ 2026-09-14 를 거부하므로 지금 경로로는 전진 구간을 귀속할 수 없다. 페이퍼 장부 경보는 quant-airflow paper-monitor 쪽 일이다. 11단계가 열려도 볼 것이 없다는 뜻이다. `attribution_report` 의 평균 몫은 귀속 합이 분모다(B: 0.896). 실제 수익 기준(0.806)과 부호 있는 차는 `detail=True` 로 낸다. 기본 끔은 B 재현 때문이다. core `rolling_ic` 의 `date` 는 신호일이고 라벨이 끝나 알게 된 날이 아니다. 모니터링에 쓰면 h+1 거래일을 미뤄 읽는다.
 
-**core 의존.** 기본 핀 `krx-quant-core==0.7.0` 에 없는 것은 부를 때 import 하고, 없으면 `CoreLayerMissing` 이 설치 방법을 말한다. `trade_costs` 의 충격비용, `o_target` 의 최적화기, 위험모델, `factor_attribution` 이 그렇다. 비용을 끈 순위 북(`Flags(costs=False)`)은 기본 핀에서 돈다. 나머지 시험은 CI `research` 잡이 core `8286e3e`·cvxpy 1.9.3·clarabel 0.11.1 로 돌리고, 거기서는 건너뛰면 실패다. O 골든은 실제 솔버 값이 아니라 `03fee83` 에서 녹화한 응답을 재생해 솔버 밖만 1e-9 로 잰다(`tests/test_pead_optimizer_book_golden.py`). 실제 솔버는 한 번만 돌려 불변식과 상태를 본다.
+**core 의존.** core 층(기본 핀 `krx-quant-core==0.10.0` 에는 있고 옛 0.7.0 에는 없다)은 부를 때 import 하고, 없으면 `CoreLayerMissing` 이 설치 방법을 말한다. `trade_costs` 의 충격비용, `o_target` 의 최적화기, 위험모델, `factor_attribution` 이 그렇다. 비용을 끈 순위 북(`Flags(costs=False)`)은 기본 핀에서 돈다. 나머지 시험은 CI `research` 잡이 core `8286e3e`·cvxpy 1.9.3·clarabel 0.11.1 로 돌리고, 거기서는 건너뛰면 실패다. O 골든은 실제 솔버 값이 아니라 `03fee83` 에서 녹화한 응답을 재생해 솔버 밖만 1e-9 로 잰다(`tests/test_pead_optimizer_book_golden.py`). 실제 솔버는 한 번만 돌려 불변식과 상태를 본다.
 
 ## 경계 검사
 

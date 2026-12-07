@@ -25,6 +25,8 @@ Pure DataFrame in -> DataFrame out (no DB), so the backtest is unit-testable.
 
 from __future__ import annotations
 
+from typing import cast
+
 import numpy as np
 import pandas as pd
 
@@ -112,10 +114,10 @@ def lowvol_backtest(
         sig = lookup_panel(vp[["code", "date", "signal"]], "signal", codes, dates)
     else:
         sig = lookup_panel(signal_panel, "signal", codes, dates)
-    return rank_tilt_backtest(
+    return cast("tuple[pd.DataFrame, dict]", rank_tilt_backtest(
         C, V, sig, dates, horizon=horizon, adv_floor=adv_floor, adv_window=adv_window,
         cost_one_way=cost_one_way, min_names=min_names, start_index=start_index,
-        long_only=long_only, borrow_cost_annual=borrow_cost_annual, top_n=top_n)
+        long_only=long_only, borrow_cost_annual=borrow_cost_annual, top_n=top_n))
 
 
 def lowvol_rank_ic(
@@ -151,9 +153,9 @@ def lowvol_rank_ic(
     vp = realized_vol_panel(prices, window=vol_window)
     vp["signal"] = -vp["vol"]
     sig = lookup_panel(vp[["code", "date", "signal"]], "signal", codes, dates)
-    return rank_ic(
+    return cast("dict", rank_ic(
         C, V, sig, dates, horizon=horizon, adv_floor=adv_floor, adv_window=adv_window,
-        start_index=start_index, n_regimes=n_regimes)
+        start_index=start_index, n_regimes=n_regimes))
 
 
 def select_lowvol_portfolio(

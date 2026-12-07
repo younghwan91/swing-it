@@ -18,7 +18,7 @@
 src/swing_it/            라이브러리 (65 파일). src 는 research 를 import 하지 않는다(린트 a)
   storage.py             DB 읽기 정문 + SQLite 대체 스키마 + 쓰기 2곳(아래 §6)
   price_adjust.py        daily_bars → daily_bars_adjusted 수정주가 재구축 (운영 마운트)
-  core_layers.py         krx-quant-core 0.7.0 핀에 없는 층(portfolio·risk·impact)의 지연 import
+  core_layers.py         krx-quant-core 층(portfolio·risk·impact)의 지연 import(옛 핀 0.7.0 에는 없다)
   features/              유니버스·실적 as-of·수급·기술·변동성·DART 촉매 패널
   engine/                횡단면 백테스트 원시함수 (대부분 krx-quant-core 재노출) + recipe API
   strategies/            pead(유일 통과 알파, CLI sw-pead)·regime·lowvol·combo·hedge
