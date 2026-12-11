@@ -98,6 +98,13 @@ uv run python scripts/make_hero.py            # 첫 화면 그림 재생성 → 
 
 ## 5. 설정
 
+로컬 가상환경에 개발·시각화 extras나 TimescaleDB용 `pg` extra를 직접 설치하려면 아래처럼 실행합니다.
+
+```bash
+uv venv && uv pip install -e ".[viz,dev]"     # TimescaleDB 를 쓰면 pg extra 를 더합니다
+cp .env.example .env                          # KR_QUANT_DB 접속정보 (비우면 로컬 SQLite 를 씁니다)
+```
+
 | 항목 | 설명 | 기본값 |
 |---|---|---|
 | `KR_QUANT_DB` | TimescaleDB 접속 문자열(`postgresql://…`). `pg` extra 가 필요합니다 | 비우면 `data/swing_it.db` SQLite |
