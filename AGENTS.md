@@ -15,7 +15,7 @@
   `news/judgments_db`(→ `judges`·`article_judgments`), SQLite `init_db`. 그 밖의 코드는 DB 에 쓰지 않는다.
 - `storage.py`·`price_adjust.py`·`pipeline/checks.py` 는 운영 마운트가 import 한다. 이 셋에 무거운 import 를 모듈 최상단에 더하지 않는다
   (`storage.py:491` 의 지연 import 가 그 이유다).
-- krx-quant-core 는 `==0.7.0` 핀. 핀에 없는 층(portfolio·risk·impact)은 `core_layers.core_layer()` 로만 지연 로드한다.
+- krx-quant-core 는 `==0.10.0` 핀(2026-12-08, 0.7.0 에서 올림). portfolio·risk·impact 층은 0.10.0 에 있지만 옛 환경에서 죽지 않도록 `core_layers.core_layer()` 로만 지연 로드한다.
 
 ## 코드 컨벤션·금지 패턴
 - 파일마다 `from __future__ import annotations`. 주석·docstring 은 한국어가 기본. 선택 의존(psycopg2·optuna·numba·cvxpy)은 함수 안에서
@@ -94,8 +94,13 @@
   `institution` 은 세부 합과 다르니 합계 열을 그대로 쓴다. 0 은 "0 또는 미보고"다. 폐지 종목은 기관·외국인만 있고
   나머지는 NULL(0 과 다르다) — 정문 `storage.read_supply_demand`.
 - 상장주식수 `shares_outstanding_history` 는 knowledge_date 기준 as-of 로 쓴다. 시총 = 원 종가 × 그 시점 주식수(정정 G21-1).
-- 공식 지수 `sector_index`(001=KOSPI, 101=KOSDAQ, 값은 ×100 정수)는 2024-01-26 부터만 있다. 그 전의 대용 지수는 공식 지수 수준과 맞춘다
+- 공식 지수 `sector_index`(001=KOSPI, 101=KOSDAQ, 값은 ×100 정수)는 2006-01-02 부터 있다(2026-12-08 확인, 001·101 각 5,161행 —
+  예전 이 줄의 "2024-01-26 부터만"은 백필 전 상태다). 시장 대용치를 직접 만들면 공식 지수 수준과 맞춘다
   (재구축 대용이 −4%/년 어긋나 거짓 통과를 낸 적 있다).
+- **가격 표에 벤치마크 ETF 가 있다.** 278530·069500·229200(`storage.BENCHMARK_ETFS`)이 2026-10-12 부터 `daily_bars`·`daily_bars_adjusted` 에
+  들어왔다. 069500·229200 은 2016-09-05 부터라 일반 종목(2016-09-09~)보다 나흘 앞선다. 날짜열을 합집합으로 만들고 `START_INDEX` 같은
+  위치로 격자를 잡으면 4거래일 밀린다 — #20(IFA-2)·#21(RV-1) 재실행의 숫자가 이것으로 바뀌었다(#45). 새 러너는
+  `read_prices(exclude_benchmarks=True)` 로 읽고 `storage.leading_thin_dates` 가 빈 목록인지 확인한다. 위치 격자 판정은 시작점 분포를 같이 보고한다.
 - 커버리지: 뉴스 표 2023-03~, 공매도 2024-05~ 라 2020~23 설계 창에 못 쓴다. `stocks` 의 업종·시장 구분은 현재 스냅샷이다.
 
 ## 실행 환경 함정

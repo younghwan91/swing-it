@@ -224,7 +224,7 @@ def test_price_adjust_does_not_depend_on_the_new_packages():
 
 @pytest.mark.parametrize("name", ["accounting", "context", "costs", "metrics", "nulls", "optimized", "parity", "rank", "risk", "riskmodel", "seam", "spec"])
 def test_book_modules_import_on_the_default_pin(name):
-    """기본 핀 0.7.0 에서도 import 된다 — 충격비용·최적화기는 부를 때 import 한다."""
+    """기본 핀(0.10.0)에서 import 된다 — 충격비용·최적화기는 부를 때 import 해 옛 핀(0.7.0)에서도 죽지 않는다."""
     importlib.import_module(f"swing_it.book.{name}")
 
 
@@ -241,7 +241,7 @@ def test_missing_core_layer_says_what_to_do(module, monkeypatch):
         raise ModuleNotFoundError(f"No module named {name!r}", name=name)
 
     monkeypatch.setattr(importlib, "import_module", _missing)
-    with pytest.raises(CoreLayerMissing, match=r"0\.7\.0.*미배포"):
+    with pytest.raises(CoreLayerMissing, match=r"0\.10\.0.*uv sync"):
         core_layer(module)
 
 

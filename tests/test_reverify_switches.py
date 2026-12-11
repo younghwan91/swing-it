@@ -2,7 +2,7 @@
 
 각 스위치마다 두 가지를 못박는다.
 - 기본값은 발표 수치 경로와 같은 숫자를 낸다(엔진·옛 식과 정확히 같음).
-- 켜면 규약이 의도대로 바뀐다(A1 진입 지연, A3 실적 as-of, M9 ADV 당일 제외).
+- 켜면 규약이 의도대로 바뀐다(A1 진입 지연, A2 폐지 청산, A3 실적 as-of, M9 ADV 당일 제외).
 DB·네트워크 없이 합성 데이터만 쓴다.
 """
 
@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 
 from swing_it.engine.panels import price_arrays, resolve_signal
-from swing_it.engine.sim_crosssectional import staggered_tranche_backtest
+from swing_it.engine.sim_crosssectional import rank_ic, rank_tilt_backtest, staggered_tranche_backtest
 from swing_it.features.earnings_asof import asof_known_dates
 from swing_it.features.fundamentals import (
     blend_rank,
@@ -24,7 +24,12 @@ from swing_it.features.fundamentals import (
     earnings_yoy_panel,
 )
 from swing_it.strategies.hedge import universe_market_return
-from swing_it.strategies.pead import staggered_backtest
+from swing_it.strategies.pead import (
+    core_supports_delisting_exit,
+    pead_backtest,
+    pead_rank_ic,
+    staggered_backtest,
+)
 
 
 def _same_summary(a: dict, b: dict) -> bool:
@@ -215,3 +220,117 @@ def test_market_proxy_exclude_today_drops_a_name_that_only_clears_the_floor_on_i
     assert list(m.index) == dates[2:]
     assert np.allclose(m.to_numpy(), expected.to_numpy(), rtol=0, atol=1e-12)
     assert m[dates[4]] == pytest.approx(ra[3])   # 급등일 +50% 가 시장 수익에 안 섞인다
+
+
+# --- A2: 순위 틸트·순위 IC 의 폐지 청산(krx-quant-core 0.10.0 의 delisting_exit) ---
+
+KW_TILT = dict(horizon=20, adv_floor=30000.0, start_index=40, min_names=5, long_only=True)
+KW_IC = dict(horizon=20, adv_floor=30000.0, start_index=40, n_regimes=4)
+_UNSET = object()
+
+
+def _delisted(day=150):
+    """신호 1등 종목(가장 많이 오르고 거래대금도 가장 큼)이 ``day`` 번째 날부터 가격 행이 없다(폐지)."""
+    prices, earnings, _, dates = _synthetic()
+    top = prices["code"].max()
+    prices = prices[~((prices["code"] == top) & (prices["date"] >= dates[day]))].reset_index(drop=True)
+    return prices, earnings_yoy_panel(earnings, dates)
+
+
+def test_delisting_exit_default_is_the_published_core_call():
+    """기본값·명시적 False 가 core 를 인자 없이 부른 것과 정확히 같다(설치된 core 가 무엇이든)."""
+    prices, panel = _delisted()
+    pa = price_arrays(prices)
+    sig, age = resolve_signal(panel, None, pa.codes, pa.dates)
+    p_eng, s_eng = rank_tilt_backtest(pa.C, pa.V, sig, pa.dates, age=age, **KW_TILT)
+    p_def, s_def = pead_backtest(prices, panel, **KW_TILT)
+    p_off, s_off = pead_backtest(prices, panel, delisting_exit=False, **KW_TILT)
+    assert len(p_eng) > 3
+    pd.testing.assert_frame_equal(p_def, p_eng)
+    pd.testing.assert_frame_equal(p_off, p_eng)
+    assert _same_summary(s_def, s_eng) and _same_summary(s_off, s_eng)
+
+    ic_eng = rank_ic(pa.C, pa.V, sig, pa.dates, age=age, **KW_IC)
+    ic_def = pead_rank_ic(prices, panel, **KW_IC)
+    ic_off = pead_rank_ic(prices, panel, delisting_exit=False, **KW_IC)
+    assert ic_eng["n_days"] > 20
+    for k in ("ic_mean", "ic_nw_t", "n_days", "frac_positive"):
+        assert ic_def[k] == ic_eng[k] and ic_off[k] == ic_eng[k]
+    assert ic_def["regimes"] == ic_eng["regimes"] == ic_off["regimes"]
+
+
+def _recording_core(calls: list):
+    """``delisting_exit`` 를 받는 core 흉내. 넘어온 값(안 넘어왔으면 ``_UNSET``)을 적는다."""
+    def tilt(C, V, sig, dates, *, delisting_exit=_UNSET, **kw):
+        calls.append(("tilt", delisting_exit))
+        return pd.DataFrame({"date": [], "gross": [], "turnover": [], "net": []}), {}
+
+    def ic(C, V, sig, dates, *, delisting_exit=_UNSET, **kw):
+        calls.append(("ic", delisting_exit))
+        return {}
+
+    return tilt, ic
+
+
+def test_delisting_exit_reaches_core_only_when_switched_on(monkeypatch):
+    import swing_it.strategies.pead as pead_mod
+
+    calls: list = []
+    tilt, ic = _recording_core(calls)
+    monkeypatch.setattr(pead_mod, "rank_tilt_backtest", tilt)
+    monkeypatch.setattr(pead_mod, "rank_ic", ic)
+    assert pead_mod.core_supports_delisting_exit()
+    prices, panel = _delisted()
+    pead_mod.pead_backtest(prices, panel, **KW_TILT)
+    pead_mod.pead_backtest(prices, panel, delisting_exit=False, **KW_TILT)
+    pead_mod.pead_backtest(prices, panel, delisting_exit=True, **KW_TILT)
+    pead_mod.pead_rank_ic(prices, panel, **KW_IC)
+    pead_mod.pead_rank_ic(prices, panel, delisting_exit=False, **KW_IC)
+    pead_mod.pead_rank_ic(prices, panel, delisting_exit=True, **KW_IC)
+    assert calls == [("tilt", _UNSET), ("tilt", _UNSET), ("tilt", True),
+                     ("ic", _UNSET), ("ic", _UNSET), ("ic", True)]
+
+
+def test_delisting_exit_on_a_core_without_the_argument_is_a_clear_type_error(monkeypatch):
+    """0.7.0 핀처럼 인자가 없는 core 에서는 켜는 호출만 막고, 기본 호출은 그대로 돈다."""
+    import swing_it.strategies.pead as pead_mod
+
+    calls: list = []
+
+    def old_tilt(C, V, sig, dates, *, horizon=40, adv_floor=5000.0, adv_window=20, cost_one_way=0.0023,
+                 min_names=30, start_index=130, fresh_days=0, long_only=False, borrow_cost_annual=0.0,
+                 top_n=0, age=None):
+        calls.append("tilt")
+        return pd.DataFrame(), {}
+
+    def old_ic(C, V, sig, dates, *, horizon=40, adv_floor=5000.0, adv_window=20, start_index=130,
+               fresh_days=0, n_regimes=4, age=None):
+        calls.append("ic")
+        return {}
+
+    monkeypatch.setattr(pead_mod, "rank_tilt_backtest", old_tilt)
+    monkeypatch.setattr(pead_mod, "rank_ic", old_ic)
+    assert not pead_mod.core_supports_delisting_exit()
+    prices, panel = _delisted()
+    pead_mod.pead_backtest(prices, panel, **KW_TILT)
+    pead_mod.pead_rank_ic(prices, panel, **KW_IC)
+    assert calls == ["tilt", "ic"]
+    with pytest.raises(TypeError, match="0.10.0"):
+        pead_mod.pead_backtest(prices, panel, delisting_exit=True, **KW_TILT)
+    with pytest.raises(TypeError, match="0.10.0"):
+        pead_mod.pead_rank_ic(prices, panel, delisting_exit=True, **KW_IC)
+    assert calls == ["tilt", "ic"]
+
+
+def test_delisting_exit_on_keeps_the_delisted_name_in_the_book_and_the_ic():
+    """core 0.10.0 이상에서만 — 폐지 종목이 켜면 남고(숫자가 바뀌고), 끄면 빠진다."""
+    if not core_supports_delisting_exit():
+        pytest.skip("설치된 krx-quant-core 에 rank_tilt_backtest·rank_ic 의 delisting_exit 가 없다(0.10.0 전)")
+    prices, panel = _delisted()
+    p_off, _ = pead_backtest(prices, panel, **KW_TILT)
+    p_on, _ = pead_backtest(prices, panel, delisting_exit=True, **KW_TILT)
+    assert list(p_on["date"]) == list(p_off["date"])
+    assert not np.allclose(p_on["gross"].to_numpy(), p_off["gross"].to_numpy(), rtol=0, atol=1e-15)
+    ic_off = pead_rank_ic(prices, panel, **KW_IC)
+    ic_on = pead_rank_ic(prices, panel, delisting_exit=True, **KW_IC)
+    assert ic_on["ic_mean"] != ic_off["ic_mean"]

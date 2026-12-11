@@ -24,6 +24,10 @@ Pure DataFrame in → DataFrame out (no DB), so the backtest is unit-testable.
 
 from __future__ import annotations
 
+import inspect
+from collections.abc import Callable
+from typing import Any, cast
+
 import numpy as np
 import pandas as pd
 
@@ -51,6 +55,44 @@ def _lag_columns(a: np.ndarray, lag: int) -> np.ndarray:
     return out
 
 
+def _accepts_kw(fn: Callable[..., Any], name: str) -> bool:
+    """``fn`` 이 키워드 인자 ``name`` 을 받는지(이름으로 있거나 ``**kwargs`` 가 있으면 참)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def core_supports_delisting_exit() -> bool:
+    """설치된 krx-quant-core 의 ``rank_tilt_backtest``·``rank_ic`` 가 ``delisting_exit`` 를 받는지.
+
+    0.10.0 부터 있다. 핀이 그보다 낮으면 거짓이고, 그때 ``pead_backtest``·``pead_rank_ic`` 의
+    ``delisting_exit=True`` 는 :class:`TypeError` 다(PEAD 재검증 A2 는 VOID 로 남는다).
+
+    Returns:
+        두 함수가 모두 ``delisting_exit`` 를 받으면 ``True``.
+    """
+    return all(_accepts_kw(fn, "delisting_exit") for fn in (rank_tilt_backtest, rank_ic))
+
+
+def _delisting_kw(delisting_exit: bool) -> dict[str, Any]:
+    """core 에 넘길 ``delisting_exit`` 키워드. 켤 때만 넘긴다.
+
+    끈 경우(기본)는 인자를 아예 넘기지 않는다 — 기본 호출이 예전과 바이트 같은 호출이고, ``delisting_exit`` 가 없는
+    core(0.7.0 핀)에서도 돈다.
+
+    Raises:
+        TypeError: 켰는데 설치된 core 가 그 인자를 받지 않는다.
+    """
+    if not delisting_exit:
+        return {}
+    if not core_supports_delisting_exit():
+        raise TypeError("delisting_exit=True 는 krx-quant-core>=0.10.0 의 rank_tilt_backtest·rank_ic 가 필요하다 "
+                        "(설치된 core 에 그 인자가 없다)")
+    return {"delisting_exit": True}
+
+
 def pead_backtest(
     prices: pd.DataFrame,
     earnings_panel: pd.DataFrame,
@@ -68,6 +110,7 @@ def pead_backtest(
     long_only: bool = False,
     borrow_cost_annual: float = 0.0,
     top_n: int = 0,
+    delisting_exit: bool = False,
 ) -> tuple[pd.DataFrame, dict]:
     """Backtest the rank-weighted dollar-neutral PEAD book, net of measured cost.
 
@@ -107,21 +150,31 @@ def pead_backtest(
             the position level this is a low win-rate (~45%), high payoff-ratio
             (~1.5–1.8) convex strategy: most bets lose small, a few earnings-drift
             winners run far (fat right tail). ``0`` uses the full rank-tilt book.
+        delisting_exit: 보유 중 상장폐지된 종목을 어떻게 셀지(PEAD 재검증 A2,
+            ``research/logs/survivorship_bias/REVERIFY_PREREG.md`` §3). 기본 ``False`` 는 발표 수치 경로다 —
+            core 에 인자를 넘기지 않으므로 예전 호출과 같고, 청산일 종가가 없는 종목은 리밸런스일 뒤 정보로
+            북·벤치에서 빠진다(생존 편향). ``True`` 면 적격은 ``isfinite(sig[t]) ∧ isfinite(C[t+1]) ∧
+            adv[t] ≥ adv_floor`` 이고, 청산일 종가가 없으면 t+1 뒤 마지막 관측 종가로 청산한다.
+            krx-quant-core 0.10.0 이상이 필요하다(:func:`core_supports_delisting_exit`).
 
     Returns:
         ``(periods, summary)``. ``periods`` has one row per rebalance with
         ``date``, ``gross``, ``turnover``, ``net``. ``summary`` holds ``n``,
         ``sharpe`` (annualized, net), ``t_stat`` (full-sample net), ``mean_net``,
         ``hit_rate``, ``cum_net`` and ``avg_turnover``.
+
+    Raises:
+        TypeError: ``delisting_exit=True`` 인데 설치된 krx-quant-core 가 그 인자를 받지 않는다.
     """
+    dex = _delisting_kw(delisting_exit)
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
     yoy, age = resolve_signal(earnings_panel, signal_panel, codes, dates)
-    return rank_tilt_backtest(
+    return cast("tuple[pd.DataFrame, dict]", rank_tilt_backtest(
         C, V, yoy, dates, horizon=horizon, adv_floor=adv_floor, adv_window=adv_window,
         cost_one_way=cost_one_way, min_names=min_names, start_index=start_index,
         fresh_days=fresh_days, long_only=long_only, borrow_cost_annual=borrow_cost_annual,
-        top_n=top_n, age=age)
+        top_n=top_n, age=age, **dex))
 
 
 def staggered_backtest(
@@ -211,10 +264,10 @@ def staggered_backtest(
         V = _lag_columns(V, entry_lag)
         if capm is not None:
             capm = _lag_columns(capm, entry_lag)
-    return staggered_tranche_backtest(
+    return cast("tuple[pd.DataFrame, dict]", staggered_tranche_backtest(
         C, V, sig_m, dates, horizon=horizon, step=step, top_n=top_n, adv_floor=adv_floor,
         adv_window=adv_window, start_index=start_index, min_names=min_names,
-        cap_array=capm, cap_rank=cap_rank, delisting_exit=delisting_exit)
+        cap_array=capm, cap_rank=cap_rank, delisting_exit=delisting_exit))
 
 
 def pead_rank_ic(
@@ -228,6 +281,7 @@ def pead_rank_ic(
     start_index: int = 130,
     fresh_days: int = 0,
     n_regimes: int = 4,
+    delisting_exit: bool = False,
 ) -> dict:
     """High-power confirmation: daily cross-sectional rank-IC of YoY vs forward return.
 
@@ -244,17 +298,25 @@ def pead_rank_ic(
         signal_panel: Optional precomputed long ``code``/``date``/``signal`` panel
             used instead of the YoY signal (as in :func:`pead_backtest`).
         n_regimes: Number of equal chronological buckets for the persistence check.
+        delisting_exit: :func:`pead_backtest` 의 같은 이름 인자와 같다(PEAD 재검증 A2,
+            ``REVERIFY_PREREG.md`` §3). 기본 ``False`` 는 core 에 인자를 넘기지 않는 발표 수치 경로로, 선행수익
+            기간 안에 폐지된 종목을 그날 IC 에서 뺀다. ``True`` 면 t+1 진입가가 있는 종목을 마지막 관측 종가로
+            청산한 수익으로 남긴다. krx-quant-core 0.10.0 이상이 필요하다.
 
     Returns:
         ``{"ic_mean", "ic_nw_t", "n_days", "frac_positive", "regimes"}`` where
         ``regimes`` is a list of ``{"start", "end", "ic_mean", "nw_t"}`` dicts.
+
+    Raises:
+        TypeError: ``delisting_exit=True`` 인데 설치된 krx-quant-core 가 그 인자를 받지 않는다.
     """
+    dex = _delisting_kw(delisting_exit)
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
     yoy, age = resolve_signal(earnings_panel, signal_panel, codes, dates)
-    return rank_ic(
+    return cast("dict", rank_ic(
         C, V, yoy, dates, horizon=horizon, adv_floor=adv_floor, adv_window=adv_window,
-        start_index=start_index, fresh_days=fresh_days, n_regimes=n_regimes, age=age)
+        start_index=start_index, fresh_days=fresh_days, n_regimes=n_regimes, age=age, **dex))
 
 
 def market_cap_panel(prices: pd.DataFrame, shares: pd.DataFrame) -> pd.DataFrame:
