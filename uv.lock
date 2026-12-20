@@ -519,7 +519,7 @@ wheels = [
 
 [[package]]
 name = "krx-quant-core"
-version = "0.10.0"
+version = "0.10.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "kiwoom-client" },
@@ -527,9 +527,9 @@ dependencies = [
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pandas" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ca/77/b5dd640efbd2b62f247a65b90662f7ac57be371d31d51a3e5cb573f5b5ee/krx_quant_core-0.10.0.tar.gz", hash = "sha256:e4dbb092700ff0ec6003243d790c159006025f5c3a38f8de7b19f9451ee36ed5", size = 564381, upload-time = "2026-12-07T16:03:08.58Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cc/72/22487c715466aa1ca6350ac62af1cdb3ae11afef550aed58b41c3fdd0d04/krx_quant_core-0.10.1.tar.gz", hash = "sha256:05d58cca5a9873680a543a0b07445f523fe7b058921adbebac8ef810abacc052", size = 569885, upload-time = "2026-12-20T14:58:06.46Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/79/79/d09d6462c804b35ed5037b4394931a62988a131ff2a70fba57d12e3b7cd0/krx_quant_core-0.10.0-py3-none-any.whl", hash = "sha256:f0979b8dd4c11ffe0d3453fbb79dc61468dada2a2498a531fe7c4cdccad2be3b", size = 400584, upload-time = "2026-12-07T16:03:07.059Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/06/9dba7499b05a699ceef1e1eed1b2a02966a16d7128b6268aecd80c955d2a/krx_quant_core-0.10.1-py3-none-any.whl", hash = "sha256:cde20b00fc5976f3a29c70838552a57bec701069785a0231b851bbcb9aecf9f3", size = 399699, upload-time = "2026-12-20T14:58:04.828Z" },
 ]
 
 [[package]]
@@ -1605,7 +1605,7 @@ viz = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
-    { name = "krx-quant-core", specifier = "==0.10.0" },
+    { name = "krx-quant-core", specifier = "==0.10.1" },
     { name = "lightgbm", marker = "extra == 'ml'", specifier = "==4.7.0" },
     { name = "matplotlib", marker = "extra == 'dev'", specifier = ">=3.8" },
     { name = "matplotlib", marker = "extra == 'viz'", specifier = ">=3.8" },
