@@ -3,8 +3,10 @@
 > `AGENTS.md` 가 정본이고 `CLAUDE.md` 는 이 파일을 가리키는 심볼릭 링크다. 한쪽만 고치면 된다.
 
 한국 주식(KOSPI·KOSDAQ) 리서치 레포. main = 알파 심사 프레임워크(공개, MIT). 섹터 수급 관측 화면·일일 리포트는 2026-11 별도 저장소로 옮겼다(`~/git/sector-flow`).
-사용자의 실제 연구(스윙·미너비니·진화 GA·모의매매)는 대부분 **`feature-combined-strategy`**(이하 **fcs**,
-워크트리 `~/orca/workspaces/swing-it/feature-combined-strategy` — 07:43 모의매매 크론이 여기서 돈다)에 있고 main 에 머지되지 않았다. 아래에서 "(fcs)" 표시 경로는 main 에 없다.
+사용자의 실제 연구(스윙·미너비니·진화 GA·모의매매)는 대부분 **`feature-combined-strategy`**(이하 **fcs**, 작업용 워크트리
+`~/orca/workspaces/swing-it/feature-combined-strategy`)에 있고 main 에 머지되지 않았다. 아래에서 "(fcs)" 표시 경로는 main 에 없다.
+**07:43 모의매매 크론은 그 워크트리가 아니라 Orca 밖 clone `~/srv/swing-it-paper`(fcs 단일 브랜치)에서 돈다** — Orca 사이드바 정리가 워크트리를 세 번 지웠다(2026-12-21 이전).
+장부는 cron 이 origin/fcs 로 push 하니 워크트리에선 `git pull` 로 받는다. `~/srv/swing-it-paper` 에서는 손으로 편집·커밋하지 않는다(장부 밖 커밋이 섞이면 push 가 보류된다).
 
 ## 아키텍처 요약 (자세히는 `ARCHITECTURE.md`)
 - `src/swing_it` = 읽기 측 라이브러리. 흐름: `storage.read_*`(정문) → `features/`(유니버스·as-of 신호) → `engine/`·`book/`(시뮬레이션)
