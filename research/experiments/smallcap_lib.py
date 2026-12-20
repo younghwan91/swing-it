@@ -14,6 +14,8 @@ import numpy as np
 import pandas as pd
 from krx_quant_core.costs.tax import sell_tax_rate
 
+from swing_it.diagnostics.hac import ols_hac as _ols_hac, too_few_rows
+
 PIPELINE_LIBRARY = "smallcap 러너의 공용 함수(진입점 없음)"
 
 V2 = "daily_bars_adj_v2"
@@ -475,27 +477,12 @@ def book_daily(p: Panel, fills: pd.DataFrame, m: float = 2.0) -> pd.DataFrame:
 
 
 def ols_hac(y, X, lag: int = 3) -> dict:
-    """OLS + Newey-West(Bartlett) — pipeline-modules ``diagnostics/hac.py`` 와 같은 식(그 브랜치는 미머지라 옮겼다)."""
-    y = np.asarray(y, dtype=np.float64)
-    X = np.asarray(X, dtype=np.float64).reshape(len(y), -1)
-    ok = np.isfinite(y) & np.isfinite(X).all(axis=1)
-    y, X = y[ok], X[ok]
-    Z = np.column_stack([np.ones(len(y)), X])
-    n, k_ = Z.shape
-    if n < k_ + lag + 2:
-        return {"n": int(n), "alpha": float("nan"), "t_alpha": float("nan")}
-    zi = np.linalg.pinv(Z.T @ Z)
-    b = zi @ Z.T @ y
-    e = y - Z @ b
-    u = Z * e[:, None]
-    S = u.T @ u
-    for k in range(1, lag + 1):
-        G = u[k:].T @ u[:-k]
-        S += (1.0 - k / (lag + 1.0)) * (G + G.T)
-    V = zi @ S @ zi
-    se = np.sqrt(np.clip(np.diag(V), 0.0, None))
-    return {"n": int(n), "alpha": float(b[0]), "t_alpha": float(b[0] / se[0]) if se[0] > 0 else float("nan"),
-            "beta": [float(v) for v in b[1:]]}
+    """OLS + Newey-West(Bartlett) — 구현은 ``swing_it.diagnostics.hac.ols_hac`` 하나다. 이 연구가 적는 칸만 남긴다(행이 모자라면 beta 도 없다)."""
+    r = _ols_hac(y, X, lag)
+    out = {k: r[k] for k in ("n", "alpha", "t_alpha")}
+    if not too_few_rows(r["n"], len(r["beta"]) + 1, lag):
+        out["beta"] = r["beta"]
+    return out
 
 
 def load_names(con) -> pd.DataFrame:

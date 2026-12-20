@@ -12,6 +12,11 @@ if TYPE_CHECKING:
 NW_LAG = 2
 
 
+def too_few_rows(n: int, p: int, lag: int) -> bool:
+    """``ols_hac`` 가 회귀를 건너뛰고 NaN 을 돌려주는 조건. ``p`` 는 상수 포함 열 수다."""
+    return n < p + lag + 2
+
+
 def ols_hac(y: ArrayLike, X: ArrayLike, lag: int = NW_LAG) -> dict[str, Any]:
     """OLS + Newey-West(Bartlett, ``lag``) 샌드위치. 자유도 보정 없음 — 상수만이면 core ``newey_west_t`` 와 같다.
 
@@ -32,7 +37,7 @@ def ols_hac(y: ArrayLike, X: ArrayLike, lag: int = NW_LAG) -> dict[str, Any]:
     y, X = y[ok], X[ok]
     Z = np.column_stack([np.ones(len(y)), X])
     n, p = Z.shape
-    if n < p + lag + 2:
+    if too_few_rows(n, p, lag):
         return {"n": int(n), "alpha": float("nan"), "t_alpha": float("nan"), "beta": [float("nan")] * (p - 1),
                 "t_beta": [float("nan")] * (p - 1), "r2": float("nan")}
     ZtZi = np.linalg.pinv(Z.T @ Z)

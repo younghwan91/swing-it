@@ -320,6 +320,59 @@ def test_ols_hac_constant_alpha():
     assert out["n"] == 10 and np.isfinite(out["t_alpha"])
 
 
+def _old_ols_hac(y, X, lag: int = 3) -> dict:
+    """src 로 합치기 전 ``smallcap_lib.ols_hac`` 본문 그대로 — S4·thinband S9 의 팩터 회귀가 이 숫자로 적혔다."""
+    y = np.asarray(y, dtype=np.float64)
+    X = np.asarray(X, dtype=np.float64).reshape(len(y), -1)
+    ok = np.isfinite(y) & np.isfinite(X).all(axis=1)
+    y, X = y[ok], X[ok]
+    Z = np.column_stack([np.ones(len(y)), X])
+    n, k_ = Z.shape
+    if n < k_ + lag + 2:
+        return {"n": int(n), "alpha": float("nan"), "t_alpha": float("nan")}
+    zi = np.linalg.pinv(Z.T @ Z)
+    b = zi @ Z.T @ y
+    e = y - Z @ b
+    u = Z * e[:, None]
+    S = u.T @ u
+    for k in range(1, lag + 1):
+        G = u[k:].T @ u[:-k]
+        S += (1.0 - k / (lag + 1.0)) * (G + G.T)
+    V = zi @ S @ zi
+    se = np.sqrt(np.clip(np.diag(V), 0.0, None))
+    return {"n": int(n), "alpha": float(b[0]), "t_alpha": float(b[0] / se[0]) if se[0] > 0 else float("nan"),
+            "beta": [float(v) for v in b[1:]]}
+
+
+def _bits(d: dict) -> dict:
+    """값을 비트로 — NaN 도 같다고 보고, 마지막 자리 하나만 달라도 다르다."""
+    return {k: np.asarray(v, dtype=np.float64).tobytes() if k != "n" else v for k, v in d.items()}
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_ols_hac_is_bit_identical_to_the_pre_merge_copy(seed):
+    """한 구현(``swing_it.diagnostics.hac``)을 부르게 바꿔도 칸 이름·값이 비트까지 같다. 러너가 넘기는 모양(Series·DataFrame, NaN 행) 그대로."""
+    rng = np.random.default_rng(seed)
+    n = 96
+    f = pd.DataFrame(rng.normal(0.0, 0.04, (n, 6)), columns=["kospi", "kosdaq", "mom", "size", "lowvol", "liq"])
+    f["y"] = 0.004 + 0.6 * f.kospi - 0.3 * f["size"] + rng.normal(0.0, 0.02, n)
+    f.iloc[rng.choice(n, 7, replace=False), rng.integers(0, 7)] = np.nan
+    five = ["kospi", "kosdaq", "mom", "size", "lowvol"]
+    cases = [(f.y, f[five], 3), (f.y, f[["kosdaq", "kospi"]], 3), (f.y, f[[*five, "liq"]], 3), (f.y.to_numpy(), f.kospi.to_numpy(), 0),
+             (f.y, np.empty((n, 0)), 2),
+             (f.y.iloc[:9], f[five].iloc[:9], 3),                      # 행이 모자라다 — n·alpha·t_alpha 세 칸뿐
+             (f.y.iloc[:11], f[five].iloc[:11], 3),
+             (np.full(20, 0.01), np.zeros((20, 1)), 3)]                # 잔차 0 → se 0 → t 는 NaN
+    for y, X, lag in cases:
+        new, old = L.ols_hac(y, X, lag=lag), _old_ols_hac(y, X, lag=lag)
+        assert list(new) == list(old)
+        assert _bits(new) == _bits(old)
+    for y, X in [(f.y, f[five]), (f.y.iloc[:9], f[five].iloc[:9])]:   # 기본 lag(3)도 옛 본문과 같다
+        new, old = L.ols_hac(y, X), _old_ols_hac(y, X)
+        assert list(new) == list(old) and _bits(new) == _bits(old)
+    assert list(L.ols_hac(f.y.iloc[:9], f[five].iloc[:9])) == ["n", "alpha", "t_alpha"]
+
+
 def test_assert_explore_refuses_locked_code():
     L.assert_explore(["000660"])
     with pytest.raises(AssertionError):
