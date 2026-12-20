@@ -4,7 +4,7 @@
 
 한국 주식(KOSPI·KOSDAQ) 리서치 레포. main = 알파 심사 프레임워크(공개, MIT). 섹터 수급 관측 화면·일일 리포트는 2026-11 별도 저장소로 옮겼다(`~/git/sector-flow`).
 사용자의 실제 연구(스윙·미너비니·진화 GA·모의매매)는 대부분 **`feature-combined-strategy`**(이하 **fcs**,
-워크트리 `~/git/.harness-wt/swing-it/feature-combined-strategy` — 07:43 모의매매 크론이 여기서 돈다)에 있고 main 에 머지되지 않았다. 아래에서 "(fcs)" 표시 경로는 main 에 없다.
+워크트리 `~/orca/workspaces/swing-it/feature-combined-strategy` — 07:43 모의매매 크론이 여기서 돈다)에 있고 main 에 머지되지 않았다. 아래에서 "(fcs)" 표시 경로는 main 에 없다.
 
 ## 아키텍처 요약 (자세히는 `ARCHITECTURE.md`)
 - `src/swing_it` = 읽기 측 라이브러리. 흐름: `storage.read_*`(정문) → `features/`(유니버스·as-of 신호) → `engine/`·`book/`(시뮬레이션)
