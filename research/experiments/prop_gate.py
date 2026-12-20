@@ -118,6 +118,32 @@ def _consistency(rows: list[dict], *, clean_only: bool, min_n: int = 1) -> tuple
     return pos, valid
 
 
+def _cost_row(entry: np.ndarray, ret: np.ndarray, stop: float, c: float, folds, train_hi: str,
+              oos_mask: np.ndarray | None = None, fold_masks: list[np.ndarray] | None = None) -> tuple[dict, list[dict]]:
+    """비용 하나의 스윕 행과 폴드 rows. ``prop_gate`` 의 비용 스윕과 음성대조가 같은 식을 쓴다.
+
+    ``oos_mask``·``fold_masks`` 를 주면 재사용하고(비용 스윕), 없으면 여기서 만든다(숫자 동일).
+    """
+    if oos_mask is None:
+        oos_mask = entry_mask(entry, lo=train_hi)
+    if fold_masks is None:
+        fold_masks = _fold_masks(entry, folds)
+    R_c = (ret - c) / stop                      # 정렬 유지(진입일과 1:1) → 폴드 슬라이스 가능
+    oos_R = r_multiples(ret[oos_mask] - c, stop)  # OOS 집계는 r_multiples(비유한 제거)
+    rows_c = _fold_rows(entry, R_c, folds, train_hi, fold_masks)
+    raw_pos, raw_val = _consistency(rows_c, clean_only=False)
+    clean_pos, clean_val = _consistency(rows_c, clean_only=True)
+    row = {
+        "cost": float(c),
+        "oos_n": int(len(oos_R)),
+        "oos_expectancy_R": _expectancy(oos_R),
+        "raw_fold_positive": raw_pos, "raw_fold_valid": raw_val,
+        "clean_fold_positive": clean_pos, "clean_fold_valid": clean_val,
+        "fold_expectancies": [r["expectancy_R"] for r in rows_c],
+    }
+    return row, rows_c
+
+
 def prop_gate(
     entry_dates,
     returns,
@@ -191,37 +217,17 @@ def prop_gate(
     # === (1) 슬리피지 스윕 — 비용별 OOS 기대값 R + 폴드 일관성 ===
     oos_mask = entry_mask(entry, lo=train_hi)
     fold_masks = _fold_masks(entry, folds)     # 비용마다 다시 자르지 않는다(값 동일)
-    cost_sweep: list[dict] = []
-    cost_curve: dict[float, float] = {}
-    for c in costs:
-        R_c = (ret - c) / stop                      # 정렬 유지(진입일과 1:1) → 폴드 슬라이스 가능
-        oos_R = r_multiples(ret[oos_mask] - c, stop)  # OOS 집계는 r_multiples(비유한 제거)
-        oos_exp = _expectancy(oos_R)
-        rows_c = _fold_rows(entry, R_c, folds, train_hi, fold_masks)
-        raw_pos, raw_val = _consistency(rows_c, clean_only=False)
-        clean_pos, clean_val = _consistency(rows_c, clean_only=True)
-        cost_sweep.append({
-            "cost": float(c),
-            "oos_n": int(len(oos_R)),
-            "oos_expectancy_R": oos_exp,
-            "raw_fold_positive": raw_pos, "raw_fold_valid": raw_val,
-            "clean_fold_positive": clean_pos, "clean_fold_valid": clean_val,
-            "fold_expectancies": [row["expectancy_R"] for row in rows_c],
-        })
-        cost_curve[float(c)] = oos_exp
-
-    # === 기준 비용에서의 정렬된 R (섹션 2·3·4·5 공용) ===
-    R_primary = (ret - primary_cost) / stop
-    prim_rows = _fold_rows(entry, R_primary, folds, train_hi, fold_masks)
-    raw_pos, raw_val = _consistency(prim_rows, clean_only=False)
-    clean_pos, clean_val = _consistency(prim_rows, clean_only=True)
+    # 기준 비용(= costs[0])의 폴드 rows 는 스윕 첫 행과 같은 식이라 다시 자르지 않는다(섹션 2·5 공용)
+    prim, prim_rows = _cost_row(entry, ret, stop, primary_cost, folds, train_hi, oos_mask, fold_masks)
+    cost_sweep = [prim] + [_cost_row(entry, ret, stop, c, folds, train_hi, oos_mask, fold_masks)[0] for c in costs[1:]]
+    cost_curve = {row["cost"]: row["oos_expectancy_R"] for row in cost_sweep}
 
     # === (2) 폴드 재현성 — R2: raw k/6 과 clean-OOS k/N 둘 다 ===
     folds_block = {
         "primary_cost": float(primary_cost),
         "rows": prim_rows,
-        "raw_positive": raw_pos, "raw_valid": raw_val,
-        "clean_oos_positive": clean_pos, "clean_oos_valid": clean_val,
+        "raw_positive": prim["raw_fold_positive"], "raw_valid": prim["raw_fold_valid"],
+        "clean_oos_positive": prim["clean_fold_positive"], "clean_oos_valid": prim["clean_fold_valid"],
         "inside_train_windows": [r["test_window"] for r in prim_rows if r["inside_train"]],
     }
 
@@ -382,6 +388,8 @@ def random_entry_control(
 
     무작위가 clean-OOS 폴드 바를 실제 셋업 못지않게 자주 넘으면 바가 너무 느슨하다.
 
+    ``untouched_lo``·``untouched_hi`` 는 시그니처 호환으로만 남았다 — 미접촉창은 이 결과에 들어간 적이 없다.
+
     Returns:
         dict — n_draws·n_per_draw, draw별 raw/clean 폴드양수 카운트·OOS 기대값 리스트,
         raw≥5 도달 비율, clean 전폴드 도달 비율, 분위수. (판정 없음 — 보정 숫자.)
@@ -398,14 +406,12 @@ def random_entry_control(
     for _ in range(n_draws):
         ed = rng.choice(all_entry_dates, size=n_per_draw, replace=True)
         rr = rng.choice(pool, size=n_per_draw, replace=True)  # 진입과 독립 → 신호 파괴
-        rep = prop_gate(ed, rr, stop, label="rand", costs=costs, train_hi=train_hi,
-                        untouched_lo=untouched_lo, untouched_hi=untouched_hi,
-                        n_boot=200, verbose=False)
-        fb = rep["folds"]
-        raw_pos_list.append(fb["raw_positive"])
-        clean_pos_list.append(fb["clean_oos_positive"])
-        clean_val_list.append(fb["clean_oos_valid"])
-        oos_exp_list.append(rep["cost_sweep"][0]["oos_expectancy_R"])
+        # 쓰는 칸은 기준 비용의 폴드 카운트·OOS 기대값뿐이라 prop_gate 전체 대신 그 칸만 잰다(숫자 같음)
+        row, _ = _cost_row(ed, rr, stop, costs[0], FOLDS, train_hi)
+        raw_pos_list.append(row["raw_fold_positive"])
+        clean_pos_list.append(row["clean_fold_positive"])
+        clean_val_list.append(row["clean_fold_valid"])
+        oos_exp_list.append(row["oos_expectancy_R"])
 
     raw_arr = np.array(raw_pos_list)
     clean_arr = np.array(clean_pos_list)

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from research.experiments.prop_gate import (
     prop_gate,
@@ -249,3 +250,57 @@ def test_prop_gate_off_simnode_writes_no_run_record(tmp_path, monkeypatch):
     prop_gate(entry, rng.normal(0.01, 0.05, 300), 0.10, label="tl", config={"a": 1},
               verbose=False)
     assert not (tmp_path / "research" / "runs").exists()
+
+
+# --- 음성대조가 쓰는 숫자는 draw 마다 게이트 전체를 돌리던 때와 같다 ------------------
+
+def _control_via_full_gate(all_entry_dates, returns_pool, stop, *, n_per_draw, n_draws, seed, costs):
+    """draw 마다 ``prop_gate`` 전체를 돌리고 네 값만 꺼내던 옛 루프 그대로 — 비교 기준."""
+    import research.experiments.prop_gate as G
+
+    all_entry_dates = np.asarray(all_entry_dates)
+    pool = np.asarray(returns_pool, float)
+    pool = pool[np.isfinite(pool)]
+    rng = np.random.default_rng(seed)
+    raw, clean, valid, exp = [], [], [], []
+    for _ in range(n_draws):
+        ed = rng.choice(all_entry_dates, size=n_per_draw, replace=True)
+        rr = rng.choice(pool, size=n_per_draw, replace=True)
+        rep = G.prop_gate(ed, rr, stop, label="rand", costs=costs, n_boot=200, verbose=False)
+        raw.append(rep["folds"]["raw_positive"])
+        clean.append(rep["folds"]["clean_oos_positive"])
+        valid.append(rep["folds"]["clean_oos_valid"])
+        exp.append(rep["cost_sweep"][0]["oos_expectancy_R"])
+    return raw, clean, valid, exp
+
+
+def test_negative_control_numbers_match_running_the_full_gate_per_draw():
+    """draw 순서·폴드 카운트·OOS 기대값이 비트까지 같다(json 은 float 를 왕복 가능한 최단 repr 로 적는다)."""
+    import json
+
+    import research.experiments.prop_gate as G
+
+    noise_e, noise_r = _pure_noise(seed=11, n=600)
+    early = np.array(["2018-03-01"] * 50)                       # OOS 가 비는 진입일 — 기대값 NaN
+    cases = [
+        (noise_e, noise_r, 0.10, 600, 0, G.COSTS),
+        (noise_e, noise_r, 0.08, 150, 7, (0.0, 0.01)),
+        (noise_e, np.where(np.arange(600) % 9 == 0, np.nan, noise_r), 0.12, 333, 3, (0.004,)),
+        (early, np.linspace(-0.1, 0.2, 50), 0.10, 50, 1, G.COSTS),
+    ]
+    for ent, ret, stop, k, seed, costs in cases:
+        got = G.random_entry_control(ent, ret, stop, n_per_draw=k, n_draws=12, seed=seed, costs=costs, verbose=False)
+        raw, clean, valid, exp = _control_via_full_gate(ent, ret, stop, n_per_draw=k, n_draws=12, seed=seed, costs=costs)
+        assert got["raw_fold_positive"] == raw and got["clean_fold_positive"] == clean
+        assert json.dumps(got["oos_expectancy_R"]) == json.dumps(exp)
+        assert got["clean_fold_valid_median"] == int(np.median(valid))
+
+
+def test_negative_control_skips_the_sections_it_discards(monkeypatch):
+    """draw 마다 쓰지 않는 분포·취약성·부트스트랩(gate_report)을 돌리지 않는다 — 200 draws 에 0 회(전에는 draw 당 1 회)."""
+    import research.experiments.prop_gate as G
+
+    for name in ("gate_report", "fragility_report", "dist_shape"):
+        monkeypatch.setattr(G, name, lambda *a, _n=name, **k: pytest.fail(f"음성대조가 {_n} 를 불렀다"))
+    entry, ret = _pure_noise(seed=3, n=600)
+    G.random_entry_control(entry, ret, stop=0.10, n_per_draw=len(ret), n_draws=200, seed=5, verbose=False)
