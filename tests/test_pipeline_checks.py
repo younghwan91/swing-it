@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 import importlib
+import re
+import tomllib
 import zlib
 from pathlib import Path
 
@@ -224,7 +226,7 @@ def test_price_adjust_does_not_depend_on_the_new_packages():
 
 @pytest.mark.parametrize("name", ["accounting", "context", "costs", "metrics", "nulls", "optimized", "parity", "rank", "risk", "riskmodel", "seam", "spec"])
 def test_book_modules_import_on_the_default_pin(name):
-    """기본 핀(0.10.0)에서 import 된다 — 충격비용·최적화기는 부를 때 import 해 옛 핀(0.7.0)에서도 죽지 않는다."""
+    """기본 핀(0.10.1)에서 import 된다 — 충격비용·최적화기는 부를 때 import 해 옛 핀(0.7.0)에서도 죽지 않는다."""
     importlib.import_module(f"swing_it.book.{name}")
 
 
@@ -235,13 +237,24 @@ def test_gate_does_not_pull_the_book_in():
 
 # --- core 레이어 지연 import ------------------------------------------------------------
 
+def _core_pin() -> str:
+    """pyproject 의 krx-quant-core 핀. 메시지의 핀이 실제 핀과 어긋나지 않게 여기서 읽는다."""
+    deps = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+    pins = [d.split("==", 1)[1].strip() for d in deps if re.match(r"krx-quant-core\s*==", d)]
+    assert len(pins) == 1, f"dependencies 에 krx-quant-core== 핀이 하나여야 한다: {deps}"
+    return pins[0]
+
+
 @pytest.mark.parametrize("module", ["krx_quant_core.portfolio.optimize", "krx_quant_core.costs.impact"])
 def test_missing_core_layer_says_what_to_do(module, monkeypatch):
+    """메시지가 말하는 기본 핀은 pyproject 의 핀이다 — 핀만 올리고 메시지를 잊으면 실패한다."""
+    pin = _core_pin()
+
     def _missing(name, *a, **k):
         raise ModuleNotFoundError(f"No module named {name!r}", name=name)
 
     monkeypatch.setattr(importlib, "import_module", _missing)
-    with pytest.raises(CoreLayerMissing, match=r"0\.10\.0.*uv sync"):
+    with pytest.raises(CoreLayerMissing, match=rf"krx-quant-core=={re.escape(pin)} .*uv sync"):
         core_layer(module)
 
 
