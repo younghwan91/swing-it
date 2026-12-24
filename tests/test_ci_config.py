@@ -144,7 +144,7 @@ def test_locked_job_tests_the_lockfile():
 _OK = "48156556+younghwan91@users.noreply.github.com"
 
 
-def _run_identity_guard(tmp_path, emails, *, before="0" * 40, base_ref=True):
+def _run_identity_guard(tmp_path, emails, **override):
     """워크플로의 셸을 그대로 꺼내, 첫 커밋이 origin/main 이고 뒤에 ``emails`` 커밋이 붙은 저장소에서 돌린다."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
@@ -155,18 +155,17 @@ def _run_identity_guard(tmp_path, emails, *, before="0" * 40, base_ref=True):
 
     git("init", "-q")
     git("commit", "-q", "--allow-empty", "-m", "base")
-    if base_ref:
-        git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
     for e in emails:
         git("commit", "-q", "--allow-empty", "-m", "work", email=e)
     text = IDENTITY.read_text(encoding="utf-8")
     script = textwrap.dedent(text.split("        run: |\n", 1)[1])
-    values = {"github.event_name": "push", "github.ref_type": "branch", "github.event.before": before,
-              "github.sha": git("rev-parse", "HEAD"), "github.event.repository.default_branch": "main"}
-    script = re.sub(r"\$\{\{ *([\w.]+) *\}\}", lambda m: values.get(m.group(1), ""), script)
-    allowed = re.search(r"ALLOWED_EMAILS: \|\n((?: {12}.+\n)+)", text).group(1)
-    return subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env | {"ALLOWED_EMAILS": allowed},
-                          capture_output=True, text=True)
+    assert "${{" not in script, "이벤트 값은 env 로만 넘긴다 — 셸에 직접 끼우면 브랜치 이름이 명령이 된다"
+    head = git("rev-parse", "HEAD")
+    event = {"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "work", "DEFAULT_BRANCH": "main", "BEFORE": "0" * 40,
+             "SHA": head, "PR_BASE": "", "PR_HEAD": head,
+             "ALLOWED_EMAILS": re.search(r"ALLOWED_EMAILS: \|\n((?: {12}.+\n)+)", text).group(1)}
+    return subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env | event | override, capture_output=True, text=True)
 
 
 def test_identity_guard_accepts_allowed_and_empty_ranges(tmp_path):
@@ -174,16 +173,17 @@ def test_identity_guard_accepts_allowed_and_empty_ranges(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-def test_identity_guard_checks_every_commit_of_a_new_branch(tmp_path):
-    """새 브랜치의 가장 오래된 커밋도 본다 — 최근 50개만 보던 때는 이 커밋이 검사 없이 공개됐다."""
-    r = _run_identity_guard(tmp_path, ["someone@example.com"] + [_OK] * 50)
-    assert r.returncode == 1 and "someone@example.com" in r.stdout
+@pytest.mark.parametrize("before", ["0" * 40, "1" * 40], ids=["new-branch", "force-push-lost-before"])
+def test_identity_guard_checks_every_unpublished_commit(tmp_path, before):
+    """가장 오래된 커밋도 본다 — 최근 50개만 보던 때는 이 커밋이 검사 없이 공개됐다. 로그에 이메일은 안 찍는다."""
+    r = _run_identity_guard(tmp_path, ["someone@example.com"] + [_OK] * 50, BEFORE=before)
+    assert r.returncode == 1 and "허용 목록에 없다" in r.stdout
+    assert "someone@example.com" not in r.stdout + r.stderr
 
 
-@pytest.mark.parametrize("emails", [["someone@example.com"], [_OK]])
-def test_identity_guard_fails_when_the_range_cannot_be_read(tmp_path, emails):
-    """git 이 범위를 못 읽으면 통과가 아니라 실패다."""
-    r = _run_identity_guard(tmp_path, emails, base_ref=False)
+def test_identity_guard_fails_when_the_range_cannot_be_read(tmp_path):
+    """PR 의 base 커밋이 없어 git 이 범위를 못 읽으면 통과가 아니라 실패다."""
+    r = _run_identity_guard(tmp_path, [_OK], EVENT_NAME="pull_request", PR_BASE="1" * 40)
     assert r.returncode != 0 and "이상 없음" not in r.stdout
 
 
