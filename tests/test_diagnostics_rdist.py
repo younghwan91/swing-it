@@ -206,6 +206,13 @@ def test_gate_report_returns_dict_without_pass_fail():
     assert abs(rep["cost_edge_dies"] - 0.010) < 1e-12
 
 
+def test_gate_report_counts_empty_folds_apart():
+    """늦게 시작한 자료는 앞 폴드가 비어 있다(NaN). 실패한 폴드로 읽히지 않게 유효 폴드 수를 따로 준다."""
+    nan = float("nan")
+    fc = gate_report(np.array([1.0, -1.0, 2.0]), fold_expectancies=[nan, nan, 0.1, 0.2, -0.1], n_boot=50)["fold_consistency"]
+    assert (fc["n_folds"], fc["n_valid"], fc["n_positive"]) == (5, 3, 2)
+
+
 def test_gate_report_optional_blocks_absent():
     R = np.array([1.0, -1.0, 2.0, -1.0, 3.0])
     rep = gate_report(R, n_boot=200)
@@ -220,3 +227,22 @@ def test_gate_report_fragility_report_shape():
     assert set(fr) == {"n", "monster_share", "max_loss_streak", "tail_removal",
                        "median_trade", "win_conditional"}
     assert fr["n"] == 6
+
+
+def test_conviction_gives_no_verdict_when_ties_empty_an_end_bucket():
+    """0/1 feature 는 양 끝 분위가 빈다. NaN 비교로 완벽한 예측자를 "unstable" 이라 부르던 자리다."""
+    f = np.tile([0.0, 1.0], 100)
+    entry = np.where(np.arange(200) < 100, "2021-01-01", "2023-01-01")
+    res = conviction_analysis(f, np.where(f > 0, 1.0, -1.0), entry, train_hi="2022-01-01")
+    assert res["train"][0]["n"] == 0
+    assert res["verdict"] is None and res["train_monotonic"] is None
+
+
+def test_hold_curve_top_share_counts_only_winners():
+    """승자가 상위 10% 자리보다 적으면 패자를 빼서 점유율이 0 이 됐다."""
+    R = np.array([2.0] + [-1.0] * 29)
+    assert hold_curve({20: {"R": R}})[0]["top_share"] == 1.0
+
+
+def test_constant_sample_has_no_skew():
+    assert np.isnan(dist_shape(np.full(10, 0.3))["skew"])

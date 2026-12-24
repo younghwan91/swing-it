@@ -293,7 +293,11 @@ def connect(db_path: str | Path | None = None, *, readonly: bool = True) -> Any:
         ImportError: A Postgres DSN was given but psycopg2 is not installed.
     """
     if isinstance(db_path, str) and db_path.startswith(_PG_PREFIXES):
-        import psycopg2  # noqa: PLC0415 — optional dep, only needed for this path
+        try:
+            import psycopg2  # noqa: PLC0415 — optional dep, only needed for this path
+        except ImportError as e:
+            raise ImportError("Postgres 접속에는 psycopg2 가 필요하다 — `uv run --extra pg …` 로 돌리거나 "
+                              "`uv pip install -e '.[pg]'` 로 깐다") from e
 
         con = psycopg2.connect(db_path, connect_timeout=PG_CONNECT_TIMEOUT_S)
         con.set_session(readonly=readonly)

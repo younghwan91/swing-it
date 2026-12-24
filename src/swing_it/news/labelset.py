@@ -238,6 +238,7 @@ def _collect_batches(bj: BatchJudge, on_result: Callable[[str, dict], None]) -> 
 
     Raises:
         httpx.HTTPStatusError: 배치 조회·결과 다운로드 실패.
+        ValueError: 결과가 있는데 이 청크의 요청이 하나도 없을 때(다른 배치를 채택했다).
     """
     n = 0
     for entry in [b for b in bj._load_state()["batches"] if not b.get("processed")]:
@@ -255,6 +256,9 @@ def _collect_batches(bj: BatchJudge, on_result: Callable[[str, dict], None]) -> 
             seen.add(cid)
             on_result(keys[cid], row.get("result") or {})
             n += 1
+        if keys and not seen and text.strip():
+            # 그대로 두면 청크가 끝난 것으로 표시되고, 다음 실행이 같은 요청을 다시 제출해 과금한다(judge.collect 와 같은 검사).
+            raise ValueError(f"batch {entry['id']}: none of its results belong to this chunk -- wrong batch adopted?")
         for cid in sorted(set(keys) - seen):
             on_result(keys[cid], {"type": "missing_result"})
             n += 1

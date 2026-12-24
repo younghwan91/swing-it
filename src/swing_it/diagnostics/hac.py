@@ -58,7 +58,9 @@ def ols_hac(y: ArrayLike, X: ArrayLike, lag: int = NW_LAG) -> dict[str, Any]:
 
 
 def nw_t_rows(X: np.ndarray, lag: int = NW_LAG) -> np.ndarray:
-    """행마다 core ``newey_west_t`` 의 t(평균/HAC se). se=0 이면 NaN.
+    """행마다 core ``newey_west_t`` 의 t(평균/HAC se). se=0 이거나 관측이 ``lag`` + 2 보다 적으면 NaN.
+
+    core 와 달리 NaN 을 빼지 않는다 — 비유한 값이 있는 행은 NaN 이 된다.
 
     Args:
         X: 행 = 계열, 열 = 시점인 2차원 배열.
@@ -69,6 +71,8 @@ def nw_t_rows(X: np.ndarray, lag: int = NW_LAG) -> np.ndarray:
     """
     X = np.asarray(X, dtype=np.float64)
     n = X.shape[1]
+    if n < lag + 2:
+        return np.full(X.shape[0], np.nan)
     mu = X.mean(axis=1)
     d = X - mu[:, None]
     var = (d * d).sum(axis=1) / n

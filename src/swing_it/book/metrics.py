@@ -63,7 +63,7 @@ def ir(a: ArrayLike, ann: float = ANN_20) -> float:
     """
     a = np.asarray(a, dtype=np.float64)
     a = a[np.isfinite(a)]
-    if a.size < 2 or a.std(ddof=1) == 0:
+    if a.size < 2 or a.std(ddof=1) < 1e-12:  # 상수열의 표준편차는 정확히 0 이 아니라 1e-17 쯤이다
         return float("nan")
     return float(a.mean() / a.std(ddof=1) * ann)
 

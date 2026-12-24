@@ -125,3 +125,8 @@ def test_ic_null_does_not_depend_on_call_order():
     b = ic_permutation_null(close, adv, cap, sig, 0, 20, 5, n=5, **BAND)
     np.testing.assert_array_equal(a["rank"], b["rank"])
     assert np.isfinite(a["rank"]).all()
+
+
+def test_constant_ic_has_no_icir():
+    """0.1 의 표준편차는 정확히 0 이 아니라 1e-17 이다 — ICIR 1e15 가 아니라 NaN 이어야 한다."""
+    assert np.isnan(ic_summary(np.arange(30), np.full(30, 0.1), 1)["icir_nonoverlap"])

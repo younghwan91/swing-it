@@ -139,11 +139,14 @@
 
 ```bash
 # 1) DART 실적은 quant-airflow 가 DB(earnings 테이블)에 적재한다. 이 저장소는 읽기만 한다.
-#    CSV 로 쓰려면 storage.read_earnings 로 뽑는다.
+#    CSV 는 code,period,avail_date,netinc,prior,yoy 열이어야 한다. storage.read_earnings 로 뽑고
+#    netinc_prior 를 prior 로 바꾼 뒤, yoy = features.fundamentals._yoy_vec(netinc, netinc_prior) 를 더한다.
 
 # 2) 백테스트 + 손익비 리포트 (실전 형태 기본값)
-uv run sw-pead --db "$DSN" --earnings-csv earnings.csv \
+uv run --extra pg sw-pead --db "$DSN" --earnings-csv earnings.csv \
     --horizon 60 --adv-floor 20000 --top-n 10 --staggered --no-value
+#   이 명령에는 시총 순위 거르개가 없다. 아래 수치는 staggered_backtest(cap_panel=, cap_rank=(20, 60)) 로 낸 것이라
+#   이 명령의 출력과 다르다.
 #   권장: 중대형 집중 top10. 동종그룹(중대형) 대비 +14.9%p/6-8년, 코스피 대비 Sharpe 우위(1.29 vs 0.95).
 #   ⚠️ 시총가중 코스피의 raw 수익은 대형주 급등해엔 못이김 — 인덱스 대체 아닌 Sharpe-향상 위성으로. 실전은 50/50 코어(코스피)-위성 블렌드.
 ```

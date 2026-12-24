@@ -15,7 +15,7 @@
 ## 2. 디렉토리 구조
 
 ```
-src/swing_it/            라이브러리 (65 파일). src 는 research 를 import 하지 않는다(린트 a)
+src/swing_it/            라이브러리. src 는 research 를 import 하지 않는다(린트 a)
   storage.py             DB 읽기 정문 + SQLite 대체 스키마 + 쓰기 2곳(아래 §6)
   price_adjust.py        daily_bars → daily_bars_adjusted 수정주가 재구축 (운영 마운트)
   core_layers.py         krx-quant-core 층(portfolio·risk·impact)의 지연 import(옛 핀 0.7.0 에는 없다)
@@ -40,7 +40,7 @@ tests/                   평면 test_*.py 70여 개 + golden/(골든·생성기)
 examples/                합성 데이터 데모 2개 (DB 불요)
 docs/                    guide·PIPELINE·GUARDRAILS·alpha-research·전략 문서·images/
 deploy/crontab.simnode   평일 07:43 모의매매 크론 (fcs 워크트리 스크립트를 실행)
-.github/workflows/       ci.yml(5잡), commit-identity.yml
+.github/workflows/       ci.yml, commit-identity.yml
 .pre-commit-config.yaml  로컬 커밋 전 검사(ruff·YAML·TOML·비밀키·큰 파일·가드레일 린트). CI `pre-commit` 잡과 같다
 ```
 
@@ -134,7 +134,7 @@ news.labelset ──► news.prompt
 | `python -m swing_it.pipeline {status\|record\|verify} [study]` | 연구별 11단계 진행 상태 조회·기록·원장 검증 |
 | `python -m swing_it.price_adjust [--rebuild-db]` | 수정주가 진단 / 표 재구축(쓰기) |
 | `python -m swing_it.news.judge [--dry-run] [--budget-usd N]` | 뉴스 배치 판정 |
-| `python -m swing_it.news.labelset {sample\|teacher\|eval}` | 교사 라벨·프롬프트 평가(동기 호출) |
+| `python -m swing_it.news.labelset {sample\|teacher\|eval}` | 교사 라벨·프롬프트 평가(Batch API, `--sync` 면 동기 호출) |
 | `python -m swing_it.news.pairs`, `…news.import_legacy` | 쌍 구성 / 1회성 이관 |
 | `research/experiments/prop_gate.py` | 심사 배터리 + 랜덤 음성대조 데모(DB 불요) |
 | `scripts/check_guardrails.py` | CI 가드레일 린트(표준 라이브러리만) |
@@ -144,7 +144,7 @@ news.labelset ──► news.prompt
 
 | 잡 | 파이썬 | 내용 |
 |---|---|---|
-| `pipeline-mutations` | 3.12 | `.[dev]` 설치 → `check_pipeline_mutations.py` (변이 93개) |
+| `pipeline-mutations` | 3.12 | `.[dev]` 설치 → `check_pipeline_mutations.py` (`tests/pipeline_mutations.toml`) |
 | `test` | 3.11·3.12·3.13 | `ruff check src/ tests/ research/ scripts/ examples/` → `check_guardrails.py` → `pytest -q` |
 | `research` | 3.12 | `.[dev,ml,bo,portfolio]` → ML·PEAD 최적화·북·numba/optuna 시험, **건너뛰면 실패** → 코어 변이 3개 |
 | `locked` | 3.13 | `uv sync --locked --extra dev` → `pytest -q` (문서의 `uv run` 환경, `uv.lock` 어긋남 검사) |
@@ -199,7 +199,7 @@ news.labelset ──► news.prompt
 
 | 호출자 | 엔드포인트 | 타임아웃·재시도 |
 |---|---|---|
-| `news/judge.py` `_http`(`:479`) | `api.anthropic.com/v1/messages/batches`(조회·결과), `/v1/messages/count_tokens` | 120초. 429·5xx 에 최대 6회, 5초부터 두 배씩, 상한 300초 |
+| `news/judge.py` `_http`(`:479`) | `api.anthropic.com/v1/messages/batches`(조회·결과), `/v1/messages/count_tokens` | 120초. 429·5xx·전송 오류에 최대 6회, 5초부터 두 배씩, 상한 300초 |
 | `news/judge.py` `submit`(`:503`) | POST `/v1/messages/batches` | 5xx·전송 오류는 **재시도하지 않고** `SubmitUncertain` 으로 상태에 기록(중복 과금 방지). 429 만 `retry-after` 를 존중해 재시도 |
 | `news/labelset.py` `_post`(`:66`) | POST `/v1/messages`(동기) | 180초. 4회, 5·10·15초 대기 |
 

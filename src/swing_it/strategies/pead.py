@@ -430,7 +430,8 @@ def main() -> int:
         Process exit code ``0``.
 
     Raises:
-        SystemExit: Invalid command-line arguments (from :mod:`argparse`).
+        SystemExit: Invalid command-line arguments (from :mod:`argparse`), or the
+            DB has no prices for the CSV's codes.
         swing_it.pipeline.checks.CheckError: ``--end`` falls in the aftermarket
             contaminated range (raised by ``read_prices``).
     """
@@ -488,6 +489,12 @@ def main() -> int:
     # end= 로 애프터마켓 오염 구간(2026-09-14~)을 잘라낸다 — 고가·저가·종가·거래대금이 정규장 값이 아니다.
     prices = read_prices(con, cols=("code", "date", "close", "trade_value"), end=args.end)
     prices = prices[prices["code"].isin(codes)]
+    if prices.empty:
+        # DSN 에는 비밀번호가 있을 수 있어 접속 문자열은 찍지 않는다.
+        con.close()
+        raise SystemExit("CSV 종목의 가격이 DB 에 없다. 로컬 SQLite 는 비어 있다 — KR_QUANT_DB(또는 --db)로 "
+                         "quant-airflow 가 채운 TimescaleDB 를 지정한다. .env 는 자동으로 읽지 않는다: "
+                         "set -a; . ./.env; set +a")
     # 주식수는 storage 정문으로 읽는다 — 예전 `= ANY(%s)` 직접 SELECT 는 Postgres 전용이라 sqlite 에서 죽었다(감사 L4).
     shares = None if args.no_value else read_shares_outstanding(con, codes)
     # 시총 = 원 종가 × 그 시점 주식수(정정 G21-1). 수정주가 종가(daily_bars_adjusted)에 그 시점 주식수를 곱하면

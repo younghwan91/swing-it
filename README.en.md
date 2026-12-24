@@ -21,10 +21,10 @@ The output is a verdict, not a strategy. Sector-flow views live in [`sector-flow
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img alt="Across 5,000 simulations, 55% of zero-signal random strategies pass 5 of 6 positive folds. The bar is the 95th percentile of a randomized control, not fold count." src="docs/images/hero-light.png" width="100%">
+  <img alt="Across 5,000 strategies with shuffled entry dates, 55% still pass 5 of 6 positive folds. The bar is the 95th percentile of a randomized control, not fold count." src="docs/images/hero-light.png" width="100%">
 </picture>
 
-<p align="center"><sub>Across 5,000 simulations, 55% of zero-signal random strategies pass 5 of 6 positive folds. The bar is the 95th percentile of a randomized control, not fold count.</sub></p>
+<p align="center"><sub>Across 5,000 strategies with shuffled entry dates, 55% still pass 5 of 6 positive folds. The bar is the 95th percentile of a randomized control, not fold count.</sub></p>
 
 ## Key results
 
@@ -45,7 +45,7 @@ git clone https://github.com/younghwan91/swing-it && cd swing-it
 uv run python research/experiments/prop_gate.py   # Screening battery + randomized control — 1s, no DB or API keys
 ```
 
-Running this shows pure zero-signal draws passing 5 of 6 positive folds 46% of the time across 50 randomized controls.
+Running this shows 46% of 50 strategies with shuffled entry dates still passing 5 of 6 positive folds.
 
 > **Data collection is not in this repository.** DART, Kiwoom, KRX, and Naver connectors and TimescaleDB ingestion belong to [quant-airflow](https://github.com/younghwan91/quant-airflow); this repo only reads from that DB.
 
@@ -59,7 +59,7 @@ Running this shows pure zero-signal draws passing 5 of 6 positive folds 46% of t
 
 ## Why it's built this way
 
-- **Pure noise passes 5 of 6 positive folds roughly half the time.** Across 5,000 synthetic strategies with zero signal, 55% clear that bar (reproducible via `scripts/make_hero.py`). Fold count is not a valid criterion.
+- **Shuffled entries still pass 5 of 6 positive folds roughly half the time.** Drawing from a synthetic pool with a positive mean (+0.09R), 55% of 5,000 strategies clear that bar after their entry dates are shuffled (reproducible via `scripts/make_hero.py`). Pure noise with a zero mean clears it 10% of the time. Fold count is not evidence of an entry signal.
 - **The bar is the 95th percentile of a randomized control.** Random negative controls, purge/embargo, and Deflated Sharpe are fixed in the shared harness, and a CI lint fails the build if any gate bypasses it.
 - **Rejection is a first-class deliverable.** Every hypothesis leaves a verdict with supporting numbers in `research/logs/*/VERDICT.md`. Across six alpha hypotheses judged so far, only PEAD has kept its relative-excess verdict.
 
@@ -73,7 +73,7 @@ The 8-check gate, 11-stage pipeline, repository layout, environment variables an
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Data flow, module dependency graph, DB / env var / external API interfaces (Korean) |
 | [`AUDIT_MASTER.md`](AUDIT_MASTER.md) | Static code audit findings and graded patch roadmap (Korean) |
 | [`ROADMAP.md`](ROADMAP.md) | Remaining audit work by priority, tracking issues, and next architecture steps (Korean) |
-| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents; `CLAUDE.md` links to this file (Korean) |
+| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents; `CLAUDE.md` imports this file (Korean) |
 | [`docs/alpha-research.md`](docs/alpha-research.md) | Full verdict logs, gate architecture, edge anatomy, guardrail lints, data schema (Korean) |
 | [`docs/GUARDRAILS.md`](docs/GUARDRAILS.md) | Canonical research discipline — pre-registration template & definition of done (Korean) |
 | [`docs/PIPELINE.md`](docs/PIPELINE.md) | 11 stages — stage functions, gate rules, adding a study, what it cannot prevent (Korean) |

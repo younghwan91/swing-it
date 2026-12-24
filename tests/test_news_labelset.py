@@ -241,6 +241,23 @@ def test_eval_batch_create_401_raises_and_writes_no_row(lab, monkeypatch) -> Non
     assert api.posts == 1 and _out_rows(lab.out) == []
 
 
+def test_results_of_another_batch_stop_the_run(lab, monkeypatch) -> None:
+    """다른 배치를 채택하면 결과에 우리 요청이 없다. 오류 행을 적고 끝난 것으로 표시하면 다음 실행이 다시 과금한다."""
+    api = FakeBatches()
+
+    def foreign(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/results"):
+            return httpx.Response(200, text=json.dumps({"custom_id": "someone-else", "result": {"type": "canceled"}}) + "\n")
+        return api(request)
+
+    _use(monkeypatch, foreign)
+    with pytest.raises(ValueError, match="wrong batch"):
+        labelset.main(["eval"])
+    assert _out_rows(lab.out) == []
+    state = json.loads((lab.tmp / "runs" / "v2_train_r1.state.json").read_text())
+    assert not any(b.get("processed") for b in state["batches"])
+
+
 def test_eval_batch_create_500_is_never_retried(lab, monkeypatch) -> None:
     api = _use(monkeypatch, FakeBatches(create_status=500))
     with pytest.raises(SubmitUncertain):

@@ -279,3 +279,21 @@ def test_diagnose_null_when_no_relationship():
     out = diagnose(pd.DataFrame(prows), contr, horizon=20, step=5, adv_floor=0.0,
                    start_index=30, min_names=10, top_n=10)
     assert abs(out["long_short"]["t"]) < 3.0  # 무관계 → 유의하지 않음
+
+
+def test_numba_engine_skips_thin_days_the_python_engine_trades():
+    """알려진 차이를 못 박는다(ROADMAP R3): 45종목이면 급등주가 9개라 numba 판은 하루도 사지 않는다."""
+    pytest.importorskip("numba")
+    from research.signals.contrarian_retail import simulate_fast
+    rng = np.random.default_rng(3)
+    dates = pd.bdate_range("2020-01-01", periods=120).strftime("%Y-%m-%d").tolist()
+    prows, frows = [], []
+    for ci in range(45):
+        price = 10000.0 * np.cumprod(1 + rng.normal(0.0005, 0.02, len(dates)))
+        for d, p, f in zip(dates, price, rng.normal(0, 1000, len(dates))):
+            prows.append({"code": f"C{ci:02d}", "date": d, "close": p, "trade_value": 1e9})
+            frows.append({"code": f"C{ci:02d}", "date": d, "individual": f, "volume": 1e5})
+    prices, flow = pd.DataFrame(prows), pd.DataFrame(frows)
+    P = dict(window=5, hold=20, stop=0.10, target=0.0, trail=0.20, top_mom=0.8, ext_q=0.8, adv_floor=0.0, start_index=30)
+    assert len(simulate_momentum_long(prices, flow, retail_rule="dump", **P)) > 0
+    assert len(simulate_fast(prices, flow, **P)[0]) == 0

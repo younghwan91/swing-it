@@ -46,7 +46,7 @@
 | L7 | `KR_QUANT_DB` 접두 일치 | P3 | 설정 | `src/swing_it/storage.py:53` | #30 의 `swing_it.settings` 로 옮기며 정확히 일치 | — (#30 뒤) | 닫힘 — 이름이 정확히 같은 줄만 읽는다 |
 | L11 | 형제 레포 `.env` 직접 파싱 | P2 | 보안 위생 | `src/swing_it/news/judge.py:1459-1470` | 환경 변수만 받고 없으면 멈춤, settings 로 | — (#30 뒤) | 닫힘 — 환경 변수만 읽는다 |
 | L13 | `NAVER_SUPPLY_COLS` 참조 0 | P3 | 정리 | `src/swing_it/storage.py:648` | 문서용 상수로 유지하거나 docstring 으로(선택) | — | 선택 |
-| L14 | 문서 드리프트 잔여 | P3 | 문서 | `docs/alpha-research.md` §5, `.gitignore:13` | §5 트리에 `book/`·`pipeline/`·`news/`, 린트 표에 (j)(k)(l), 주석의 스크립트 이름 | — (`.gitignore` 는 [#28](https://github.com/younghwan91/swing-it/issues/28)) | 열림 |
+| L14 | 문서 드리프트 잔여 | P3 | 문서 | `docs/alpha-research.md` §5, `.gitignore:13` | §5 트리에 `book/`·`pipeline/`·`news/`, 린트 표에 (j)(k)(l), 주석의 스크립트 이름 | — (`.gitignore` 는 [#28](https://github.com/younghwan91/swing-it/issues/28)) | 닫힘 |
 
 ## 리뷰에서 나온 추가 Medium (이슈 미생성)
 
@@ -78,6 +78,7 @@
 | M9 | `src/swing_it/strategies/hedge.py:75` | ADV 하한이 당일 거래대금 포함 | `trailing` 정의 스위치 → regime·hedge 나란히 |
 | R1 | `src/swing_it/strategies/pead.py` `market_cap_panel`·`main` | `sw-pead` 가 주식수를 기준일로만 고르고 `knowledge_date` 를 안 본다 — 늦게 접수된 주식수가 먼저 쓰인다(M8 은 기준일 쪽만 닫았다). `storage.market_cap_asof*` 는 본다 | `read_shares_outstanding(knowledge_date=True)` + 같은 고르기 규칙을 스위치로 → 나란히 |
 | R2 | `src/swing_it/features/fundamentals.py` `blend_rank` | 한쪽 순위가 없으면 그 몫이 0 으로 들어가 꼴찌보다 낮게 친다(가중치를 다시 나누지 않는다) | 가중치 재정규화 스위치 → 나란히 |
+| R3 | `research/signals/contrarian_retail.py` `_sim_core` | numba 판은 급등주 10종목 미만인 날을, 파이썬 판 `simulate_momentum_long` 은 5종목 미만인 날을 건너뛴다 — 얇은 날의 트레이드가 numba 판에서 빠진다 | 문턱 하나로 → 나란히 |
 
 M1([#20](https://github.com/younghwan91/swing-it/issues/20))도 `research/experiments/inst_flow_accel_gate.py` 의 숫자를 바꿀 수 있어 같은 규칙으로 재실행을 사전등록한다.
 
