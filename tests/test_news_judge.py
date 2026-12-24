@@ -564,6 +564,81 @@ def test_rerun_after_uncertain_create_resubmits_when_no_batch_was_created(tmp_pa
     assert api.posts == 2 and summary["succeeded"] == 2
 
 
+def test_adopt_refuses_a_batch_older_than_the_failed_create(tmp_path: Path) -> None:
+    """요청 수만 같은 옛 배치를 채택하면 다른 작업의 결과를 이 청크 것으로 수집한다."""
+    api = CreateFails(529, phantom=True)
+    with pytest.raises(SubmitUncertain):
+        _judge(tmp_path, api).run([_pair(i) for i in range(2)], sample=2, stratify=["month"], seed=1)
+
+    def old(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={**api(request).json(), "created_at": "2020-01-01T00:00:00Z"})
+
+    with pytest.raises(ValueError, match="0 uncertain"):
+        _judge(tmp_path, old).adopt_batch("b1")
+    assert json.loads((tmp_path / "state.json").read_text())["batches"] == []
+
+
+def test_collect_refuses_a_batch_with_none_of_our_ids(tmp_path: Path) -> None:
+    """남의 배치면 멈춘다 — missing_result 로 적으면 쌍마다 시도 횟수가 하나씩 타고 청크가 끝난 것이 된다."""
+    api = FakeAPI()
+
+    def foreign(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/results"):
+            row = {"custom_id": "someone-else", "result": {"type": "succeeded", "message": _msg(FEATS)}}
+            return httpx.Response(200, text=json.dumps(row) + "\n")
+        return api(request)
+
+    with pytest.raises(ValueError, match="wrong batch"):
+        _judge(tmp_path, foreign).run([_pair(1)], sample=1, stratify=["month"], seed=1)
+    assert not (tmp_path / "errors.jsonl").exists()
+    assert [b["processed"] for b in json.loads((tmp_path / "state.json").read_text())["batches"]] == [False]
+
+
+def test_polling_survives_a_transport_error_but_create_is_not_retried(tmp_path: Path) -> None:
+    api, dropped = FakeAPI(), []
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and not dropped:
+            dropped.append(request.url.path)
+            raise httpx.ReadTimeout("slow", request=request)
+        return api(request)
+
+    summary = _judge(tmp_path, flaky).run([_pair(1)], sample=1, stratify=["month"], seed=1)
+    assert dropped and summary["succeeded"] == 1 and api.posts == 1
+
+    calls = []
+
+    def down(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        raise httpx.ConnectError("down", request=request)
+
+    with pytest.raises(httpx.ConnectError):
+        _judge(tmp_path, down).wait("b1")
+    assert len(calls) == judge_batch.JUDGE_HTTP.max_attempts
+
+
+def test_collect_reads_results_with_unicode_line_separators(tmp_path: Path) -> None:
+    """U+2028 은 JSON 문자열에 그대로 올 수 있다 — 거기서 줄을 자르면 돈을 낸 배치를 영영 못 모은다."""
+    api = FakeAPI(lambda cid: {"type": "succeeded", "message": _msg(FEATS), "note": "가\u2028나\u0085다"})
+
+    def raw(request: httpx.Request) -> httpx.Response:
+        resp = api(request)
+        if not request.url.path.endswith("/results"):
+            return resp
+        rows = [json.loads(line) for line in resp.text.split("\n") if line]
+        return httpx.Response(200, content="\n".join(json.dumps(r, ensure_ascii=False) for r in rows).encode())
+
+    summary = _judge(tmp_path, raw).run([_pair(i) for i in range(2)], sample=2, stratify=["month"], seed=1)
+    assert summary["succeeded"] == 2
+
+
+def test_append_jsonl_does_not_join_a_torn_line(tmp_path: Path) -> None:
+    p = tmp_path / "x.jsonl"
+    p.write_text('{"a": 1}', encoding="utf-8")
+    judge_batch.append_jsonl(p, [{"b": 2}])
+    assert [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()] == [{"a": 1}, {"b": 2}]
+
+
 def test_create_4xx_raises_without_retry(tmp_path: Path) -> None:
     api = CreateFails(400)
     with pytest.raises(httpx.HTTPStatusError):
@@ -869,9 +944,9 @@ def test_prefilter_is_off_by_default_and_a_parameter(tmp_path: Path) -> None:
 
 class FakeLedger:
     def __init__(self, fail: bool = False) -> None:
-        from swing_it.news.judgments_db import V2R3_HAIKU55
+        from swing_it.news.judgments_db import V2_HAIKU55
 
-        self.spec = V2R3_HAIKU55
+        self.spec = V2_HAIKU55  # _judge 는 보충 없이 만든다
         self.fail = fail
         self.calls: list[list[dict]] = []
 
@@ -940,6 +1015,27 @@ def test_ledger_failure_leaves_files_untouched_and_the_batch_unprocessed(tmp_pat
     j2.ledger = FakeLedger()
     summary = j2.run(pairs, sample=10, stratify=["month"], seed=1)
     assert len(api.created) == 1 and summary["succeeded"] == 2
+
+
+@pytest.mark.parametrize("collect_only", [False, True])
+def test_resume_refuses_to_record_under_another_judge(tmp_path: Path, collect_only: bool) -> None:
+    """저장된 런은 v2 로 제출됐는데 재개 플래그가 v2r3 이면 멈춘다 — 원장은 성공 행을 고치지 못한다."""
+    from swing_it.news.judgments_db import V2R3_HAIKU55
+
+    pairs = [_pair(i) for i in range(2)]
+    api = EndedAPI()
+    j = _judge(tmp_path, api)
+    j.ledger = FakeLedger(fail=True)
+    with pytest.raises(RuntimeError, match="db down"):
+        j.run(pairs, sample=10, stratify=["month"], seed=1)
+    j2 = _judge(tmp_path, api)
+    j2.ledger = FakeLedger()
+    j2.ledger.spec = V2R3_HAIKU55
+    with pytest.raises(ValueError, match="v2-haiku55.*v2r3-haiku55"):
+        j2.run(pairs, sample=10, stratify=["month"], seed=1, collect_only=collect_only)
+    assert j2.ledger.calls == []
+    state = json.loads((tmp_path / "state.json").read_text())
+    assert [b["processed"] for b in state["batches"]] == [False]
 
 
 def test_run_files_are_named_after_the_run(tmp_path: Path) -> None:

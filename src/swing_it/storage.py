@@ -53,8 +53,9 @@ def load_env_db() -> str:
     env_file = Path(".env")
     if env_file.is_file():
         for line in env_file.read_text(encoding="utf-8").splitlines():
-            if line.startswith(ENV_KR_QUANT_DB):
-                v = line.split("=", 1)[1].strip().strip('"').strip("'")
+            name, sep, value = line.removeprefix("export ").partition("=")
+            if sep and name.strip() == ENV_KR_QUANT_DB:  # 접두 일치면 KR_QUANT_DB_ADMIN= 같은 줄이 DSN 이 된다
+                v = value.strip().strip('"').strip("'")
                 if v:
                     os.environ[ENV_KR_QUANT_DB] = v
                     return v

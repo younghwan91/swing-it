@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import errno
 import functools
 import hashlib
 import json
@@ -26,6 +27,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Iterator, ParamSpec, TypeVar
 
+from swing_it._jsonl import end_last_line
 from swing_it.pipeline.stages import Stage
 
 try:
@@ -450,6 +452,7 @@ def _flip_problem(ev: dict[str, Any], events: list[dict[str, Any]]) -> "str | No
     """fail 을 푸는 줄의 조건 — fail 은 **새 증거의** pass 로만 풀린다.
 
     이게 없으면 실패한 단계를 skip("안 쓰기로 함")으로 다시 적거나, 같은 산출물을 pass 로 적어 게이트를 열 수 있다.
+    fail 은 증거 없이도 적히므로, fail 이 뒤집은 직전 pass 의 증거·검증 문서도 헌 것으로 친다.
 
     Args:
         ev: 새로 적거나 읽은 줄.
@@ -466,14 +469,16 @@ def _flip_problem(ev: dict[str, Any], events: list[dict[str, Any]]) -> "str | No
         fails.append(e)
     if not fails:
         return None
+    before = same_stage[: len(same_stage) - len(fails)]
+    overturned = fails + ([before[-1]] if before and before[-1]["status"] == "pass" else [])
     if ev["status"] == "skip":
         return "fail 은 새 pass 로만 풀린다 — skip 으로 덮을 수 없다"
     if ev["status"] == "pass":
-        old = {r["sha256"] for e in fails for r in _refs(e)}
+        old = {r["sha256"] for e in overturned for r in _refs(e)}
         if old and {r["sha256"] for r in ev["evidence"]} <= old:
             return "fail 과 같은 증거로 pass 를 적을 수 없다 — 새 증거가 필요하다"
         reviewer = ev.get("reviewer")
-        if reviewer and reviewer["sha256"] in {e["reviewer"]["sha256"] for e in fails if e.get("reviewer")}:
+        if reviewer and reviewer["sha256"] in {e["reviewer"]["sha256"] for e in overturned if e.get("reviewer")}:
             return "fail 을 판정한 검증 문서로 pass 를 적을 수 없다 — 새 검증 문서가 필요하다"
     return None
 
@@ -890,8 +895,17 @@ def record_stage(
         raise RecordRejected(f"{study} {target.label} {status} 거부: {problem}")
     ev["sha"] = event_sha(ev)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(ev, ensure_ascii=False, sort_keys=True) + "\n")
+    end_last_line(path)
+    line = (json.dumps(ev, ensure_ascii=False, sort_keys=True) + "\n").encode()
+    with path.open("ab", buffering=0) as f:
+        size = f.seek(0, os.SEEK_END)
+        try:
+            if f.write(line) != len(line):
+                raise OSError(errno.ENOSPC, "원장 줄이 다 써지지 않았다", str(path))
+            os.fsync(f.fileno())
+        except BaseException:
+            f.truncate(size)    # 반쪽 줄이 남으면 원장 전체가 LedgerCorrupt 로 막히고, 손으로 고칠 수도 없다
+            raise
     return ev
 
 

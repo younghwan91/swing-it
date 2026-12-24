@@ -46,10 +46,19 @@ def test_read_dart_merges_files_and_dedupes(tmp_path):
     _dart_db(a, [("1", "20240105", "000001", "", "Y", "신규시설투자등", "시설투자", 0)])
     _dart_db(b, [("1", "20240105", "000001", "", "Y", "신규시설투자등", "시설투자", 0),
                  ("2", "20240106", "000002", "", "K", "주식소각결정", "주주환원", 1)])
-    df = read_dart([str(a), str(b), str(tmp_path / "missing.db")])
+    with pytest.warns(RuntimeWarning, match="missing.db"):  # 조용히 빠지면 게이트가 일부 사건만으로 돈다
+        df = read_dart([str(a), str(b), str(tmp_path / "missing.db")])
     assert list(df["rcept_no"]) == ["1", "2"]
     ev = catalyst_events(df)
     assert list(ev["code"]) == ["000001"]  # 정정(is_correction=1) 은 빠진다
+
+
+def test_read_dart_reports_unreadable_dates(tmp_path):
+    db = tmp_path / "a.db"
+    _dart_db(db, [("1", "20240105", "000001", "", "Y", "신규시설투자등", "시설투자", 0),
+                  ("2", "2024-01-06", "000002", "", "K", "신규시설투자등", "시설투자", 0)])
+    with pytest.warns(RuntimeWarning, match="1건"):
+        assert list(read_dart([str(db)])["rcept_no"]) == ["1"]
 
 
 def test_read_dart_closes_each_connection(tmp_path, monkeypatch):
@@ -85,6 +94,19 @@ def test_align_to_trading_days_rolls_weekend_and_merges():
     assert out.loc["A", "family"] == "buyback+capex" and out.loc["A", "n_filings"] == 2
     assert out.loc["B", "event_day"] == pd.Timestamp("2024-01-05")
     assert "C" not in out.index  # 마지막 거래일 뒤 접수는 버린다
+
+
+def test_align_to_trading_days_drops_filings_before_the_calendar():
+    """달력 앞 접수를 첫 거래일로 몰면 몇 년치 공시가 하루짜리 사건 하나가 된다."""
+    days = pd.DatetimeIndex(["2020-01-02", "2020-01-03"])
+    ev = pd.DataFrame({
+        "code": ["A", "A", "B"],
+        "rcept_dt": pd.to_datetime(["2015-03-02", "2019-07-01", "2020-01-02"]),
+        "family": ["capex", "buyback", "capex"],
+        "report_nm": ["x"] * 3,
+    })
+    out = align_to_trading_days(ev, days)
+    assert out[["code", "n_filings"]].values.tolist() == [["B", 1]]
 
 
 def test_technical_is_point_in_time():

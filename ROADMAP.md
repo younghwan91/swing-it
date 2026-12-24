@@ -43,7 +43,7 @@
 | M11–M15, L15 | 핫패스 성능·메모리 | P3 | 여러 곳 | `features/fundamentals.py:45-69`, `price_adjust.py:732`, `storage.py:750,829,931` 외 | `AUDIT_MASTER.md` §2 표, `perf` 커밋은 결과 동일 확인 | [#27](https://github.com/younghwan91/swing-it/issues/27) | 닫힘 |
 | L10 | `.gitignore` 보강 | P3 | 위생 | `.gitignore` | `.env.*`·`settings.local.json`·`graphify-out/`·`*.pkl` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 닫힘 |
 | L12 | `numpy`·`optuna` 미선언 | P3 | 의존성 | `pyproject.toml` | `numpy>=1.24`, extra `bo` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 닫힘 |
-| L7 | `KR_QUANT_DB` 접두 일치 | P3 | 설정 | `src/swing_it/storage.py:53` | #30 의 `swing_it.settings` 로 옮기며 정확히 일치 | — (#30 뒤) | 대기 |
+| L7 | `KR_QUANT_DB` 접두 일치 | P3 | 설정 | `src/swing_it/storage.py:53` | #30 의 `swing_it.settings` 로 옮기며 정확히 일치 | — (#30 뒤) | 닫힘 — 이름이 정확히 같은 줄만 읽는다 |
 | L11 | 형제 레포 `.env` 직접 파싱 | P2 | 보안 위생 | `src/swing_it/news/judge.py:1459-1470` | 환경 변수만 받고 없으면 멈춤, settings 로 | — (#30 뒤) | 대기 |
 | L13 | `NAVER_SUPPLY_COLS` 참조 0 | P3 | 정리 | `src/swing_it/storage.py:648` | 문서용 상수로 유지하거나 docstring 으로(선택) | — | 선택 |
 | L14 | 문서 드리프트 잔여 | P3 | 문서 | `docs/alpha-research.md` §5, `.gitignore:13` | §5 트리에 `book/`·`pipeline/`·`news/`, 린트 표에 (j)(k)(l), 주석의 스크립트 이름 | — (`.gitignore` 는 [#28](https://github.com/younghwan91/swing-it/issues/28)) | 열림 |
@@ -58,10 +58,10 @@
 | `validation/optimization.py.md` #1 | `validation/optimization.py:93-133` | BO 목적함수가 진입일로만 TRAIN 을 자른다 — OOS 에서 청산되는 거래가 TRAIN 에 들어간다 | P1(재검증) |
 | `validation/walkforward.py.md` #1·#2 | `validation/walkforward.py:22, 31` | `walk_forward` 에 purge/embargo 배선이 없고 `fold_slices` 의 purge 는 opt-in | P1(재검증) |
 | `price_adjust.py.md` P1·P2 | `price_adjust.py:574-592` | 조정가 판 식별자 없음(소급 변경 추적 불가), 원본에서 사라진 행을 지우지 않음 | P1 |
-| `pipeline/gate.py.md` #1 | `pipeline/gate.py:295-300` | 증거 없는 fail 뒤에 같은 증거로 다시 pass 를 적을 수 있다 | P2 |
-| `news/judge.py.md` #1~#3 | `news/judge.py:478-488, 649-662, 951-954` | 재개 시 judge 이름 불일치, GET 의 `TransportError` 무재시도, `adopt_batch` 가 요청 수만 확인 | P2 |
+| `pipeline/gate.py.md` #1 | `pipeline/gate.py:295-300` | 증거 없는 fail 뒤에 같은 증거로 다시 pass 를 적을 수 있다 | P2 — 닫힘(2026-12-24) |
+| `news/judge.py.md` #1~#3 | `news/judge.py:478-488, 649-662, 951-954` | 재개 시 judge 이름 불일치, GET 의 `TransportError` 무재시도, `adopt_batch` 가 요청 수만 확인 | P2 — 닫힘(2026-12-24) |
 | `book/spec.py.md` #1, `book/accounting.py.md` #2 | `book/spec.py:34`, `book/accounting.py:81` | `DEFAULT_SPEC` 기본 인자가 재현 스위치를 조용히 끈 채 물려준다 | P2 |
-| `features/catalysts.py.md` #1 | `features/catalysts.py:106-107` | 첫 거래일 앞 접수가 `days[0]` 에 몰린다 | P2 |
+| `features/catalysts.py.md` #1 | `features/catalysts.py:106-107` | 첫 거래일 앞 접수가 `days[0]` 에 몰린다 | P2 — 닫힘(2026-12-24, 기존 러너는 사건 창이 가격 시작보다 늦어 숫자 불변) |
 
 ## 연구 정확성 — 재검증으로만 다룬다
 
@@ -76,6 +76,8 @@
 | A3 | `src/swing_it/strategies/pead.py:381-385`, `src/swing_it/features/fundamentals.py:303` | `avail_date` 단일 시간축 — 정기보고서 접수일 규칙 미적용 | `features/earnings_asof.yoy_strict_wide` 경로로 |
 | A4 | `src/swing_it/strategies/pead.py:386-402` | `--staggered` 출력이 무비용인데 표시 없음 | 라벨은 바로 고친다(숫자 불변). 회전율 × 편도 비용 차감은 재검증 보고에 |
 | M9 | `src/swing_it/strategies/hedge.py:75` | ADV 하한이 당일 거래대금 포함 | `trailing` 정의 스위치 → regime·hedge 나란히 |
+| R1 | `src/swing_it/strategies/pead.py` `market_cap_panel`·`main` | `sw-pead` 가 주식수를 기준일로만 고르고 `knowledge_date` 를 안 본다 — 늦게 접수된 주식수가 먼저 쓰인다(M8 은 기준일 쪽만 닫았다). `storage.market_cap_asof*` 는 본다 | `read_shares_outstanding(knowledge_date=True)` + 같은 고르기 규칙을 스위치로 → 나란히 |
+| R2 | `src/swing_it/features/fundamentals.py` `blend_rank` | 한쪽 순위가 없으면 그 몫이 0 으로 들어가 꼴찌보다 낮게 친다(가중치를 다시 나누지 않는다) | 가중치 재정규화 스위치 → 나란히 |
 
 M1([#20](https://github.com/younghwan91/swing-it/issues/20))도 `research/experiments/inst_flow_accel_gate.py` 의 숫자를 바꿀 수 있어 같은 규칙으로 재실행을 사전등록한다.
 

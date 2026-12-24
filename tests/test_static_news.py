@@ -29,6 +29,7 @@ from swing_it.news.prompt import (
     read_addendum,
     system_with_addendum,
 )
+from swing_it.settings import JUDGE_HTTP
 
 MODEL = "claude-haiku-5-5"
 FEATS = {
@@ -300,12 +301,13 @@ def test_http_4xx_is_not_retried(tmp_path: Path):
     assert len(api.requests) == 1 and sleeps == []
 
 
-def test_http_transport_error_propagates_without_retry(tmp_path: Path):
+def test_http_transport_error_is_retried_then_propagates(tmp_path: Path):
+    """멱등 요청의 전송 오류는 5xx 와 같은 백오프로 다시 시도하고, 끝까지 안 되면 그대로 올린다."""
     api = Api([200], exc=httpx.ConnectError("refused"))
     j, sleeps, _ = _judge(tmp_path, api)
     with pytest.raises(httpx.ConnectError):
         j._http("GET", URL)
-    assert len(api.requests) == 1 and sleeps == []
+    assert len(api.requests) == JUDGE_HTTP.max_attempts and len(sleeps) == JUDGE_HTTP.max_attempts - 1
 
 
 def test_count_tokens_posts_only_model_system_messages(tmp_path: Path):

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import warnings
 from contextlib import closing
 from pathlib import Path
 
@@ -57,7 +58,7 @@ def dart_db_paths() -> list[str]:
 
 def read_dart(paths: "list[str] | None" = None, *, start: "str | None" = None,
               end: "str | None" = None) -> pd.DataFrame:
-    """DART 사본 sqlite 들을 합쳐 읽는다. 없는 파일은 건너뛰고, 같은 ``rcept_no`` 는 하나만 남긴다.
+    """DART 사본 sqlite 들을 합쳐 읽는다. 없는 파일은 경고하고 건너뛰고, 같은 ``rcept_no`` 는 하나만 남긴다.
 
     반환 열: ``rcept_no``·``rcept_dt``(Timestamp)·``code``·``report_nm``·``material_type``·``is_correction``.
     ``start``/``end`` 는 ``YYYY-MM-DD`` (포함).
@@ -73,6 +74,7 @@ def read_dart(paths: "list[str] | None" = None, *, start: "str | None" = None,
     frames = []
     for path in paths or dart_db_paths():
         if not Path(path).exists():
+            warnings.warn(f"DART 사본이 없다: {path} — 그 파일의 공시는 빠진다", RuntimeWarning, stacklevel=2)
             continue
         # `with sqlite3.connect(...)` 는 트랜잭션만 끝내고 연결은 열어 둔다 — closing 으로 닫는다(#26 L5).
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con:
@@ -84,6 +86,8 @@ def read_dart(paths: "list[str] | None" = None, *, start: "str | None" = None,
         return pd.DataFrame(columns=cols)
     df = pd.concat(frames, ignore_index=True).drop_duplicates("rcept_no", keep="last")
     df["rcept_dt"] = pd.to_datetime(df["rcept_dt"], format="%Y%m%d", errors="coerce")
+    if n_bad := int(df["rcept_dt"].isna().sum()):
+        warnings.warn(f"접수일을 못 읽는 공시 {n_bad}건을 버린다", RuntimeWarning, stacklevel=2)
     df = df.dropna(subset=["rcept_dt", "code"])
     if start is not None:
         df = df[df["rcept_dt"] >= pd.Timestamp(start)]
@@ -129,7 +133,7 @@ def catalyst_events(dart: pd.DataFrame) -> pd.DataFrame:
 
 
 def align_to_trading_days(events: pd.DataFrame, trading_days: "pd.DatetimeIndex") -> pd.DataFrame:
-    """``event_day`` = 접수일 **이후(같은 날 포함) 첫 거래일**. 거래일 밖(마지막 거래일 뒤)은 버린다.
+    """``event_day`` = 접수일 **이후(같은 날 포함) 첫 거래일**. 거래일 밖(첫 거래일 앞·마지막 거래일 뒤)은 버린다.
 
     같은 종목·같은 사건일에 여러 공시가 있으면 한 행으로 합친다(``family`` 는 정렬된 가족명들을 ``+`` 로).
 
@@ -143,8 +147,9 @@ def align_to_trading_days(events: pd.DataFrame, trading_days: "pd.DatetimeIndex"
     days = pd.DatetimeIndex(sorted(trading_days))
     if events.empty or len(days) == 0:
         return pd.DataFrame(columns=["code", "event_day", "family", "n_filings"])
-    pos = days.searchsorted(pd.DatetimeIndex(events["rcept_dt"]), side="left")
-    ok = pos < len(days)
+    rcept = pd.DatetimeIndex(events["rcept_dt"])
+    pos = days.searchsorted(rcept, side="left")
+    ok = (pos < len(days)) & (rcept >= days[0])  # 앞쪽을 안 자르면 달력 이전 접수가 전부 첫 거래일 사건이 된다
     ev = events.loc[ok].copy()
     ev["event_day"] = days[pos[ok]]
     agg = (ev.groupby(["code", "event_day"])

@@ -90,3 +90,29 @@ def test_select_portfolio_excludes_spac_reit_by_name():
     book = select_lowvol_portfolio(prices, meta, vol_window=40, adv_floor=0,
                                    n_deciles=10, min_names=10)
     assert "000000" not in set(book["code"])
+
+
+def test_select_portfolio_leaves_out_names_without_a_full_vol_window():
+    """며칠 전 상장한 종목은 수익률 두 개로 변동성이 0 에 가깝게 나온다 — 백테스트가 담을 수 없는 종목이 1순위가 되면 안 된다."""
+    prices, _ = _synthetic(n_codes=40)
+    last = sorted(prices["date"].unique())[-3:]
+    new = pd.DataFrame({"code": "999999", "date": last, "close": [1000.0, 1001.0, 1001.0],
+                        "trade_value": prices["trade_value"].iloc[0]})
+    kw = dict(vol_window=40, adv_floor=0, n_deciles=10, min_names=10)
+    book = select_lowvol_portfolio(pd.concat([prices, new], ignore_index=True), **kw)
+    assert "999999" not in set(book["code"])
+    assert book.equals(select_lowvol_portfolio(prices, **kw))
+
+
+def test_select_portfolio_vol_is_the_backtest_signal():
+    """책에 찍힌 변동성 = 백테스트가 쓰는 realized_vol_panel 의 그날 값. 하루 빠진 종목도 같은 규약이다."""
+    from swing_it.features.volatility import realized_vol_panel
+
+    prices, _ = _synthetic(n_codes=40)
+    days = sorted(prices["date"].unique())
+    prices = prices[~((prices["code"] == "000000") & (prices["date"] == days[-10]))]
+    book = select_lowvol_portfolio(prices, vol_window=40, adv_floor=0, n_deciles=10, min_names=10)
+    vp = realized_vol_panel(prices, window=40)
+    want = vp[vp["date"] == days[-1]].set_index("code")["vol"] * np.sqrt(252)
+    assert "000000" in set(book["code"])
+    np.testing.assert_allclose(book["vol_ann"], want.reindex(book["code"]).round(4))

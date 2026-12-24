@@ -12,11 +12,14 @@ Deflated Sharpe / t-haircut(``gate_report``)의 시행 수 ``N`` 을 사람이 �
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from typing import Any, cast
 
 from krx_quant_core.stats import trials as _core
 from krx_quant_core.stats.trials import LEDGER_NAME, config_fingerprint
+
+from swing_it._jsonl import end_last_line
 
 __all__ = [
     "LEDGER_NAME",
@@ -76,6 +79,7 @@ def record_trial(label: str, config: dict[str, Any], *, note: str | None = None,
     Returns:
         config 지문.
     """
+    end_last_line(ledger_path(label, logs_dir=logs_dir))
     return _core.record_trial(label, config, note=note, logs_dir=_logs_dir(logs_dir))
 
 
@@ -87,8 +91,14 @@ def count_trials(label: str, *, logs_dir: "Path | str | None" = None) -> int:
         logs_dir: 원장 폴더. ``None`` 이면 ``research/logs``.
 
     Returns:
-        서로 다른 config 수.
+        서로 다른 config 수. 못 읽는 줄은 세지 못하므로 ``RuntimeWarning`` 으로 알린다 — N 이 작으면 보정이 약해진다.
     """
+    path = ledger_path(label, logs_dir=logs_dir)
+    if path.exists():
+        lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        lost = len(lines) - len(_core.read_trials(label, logs_dir=_logs_dir(logs_dir)))
+        if lost:
+            warnings.warn(f"{path}: 못 읽는 줄 {lost}개 — 시행 수가 실제보다 작다", RuntimeWarning, stacklevel=2)
     return _core.count_trials(label, logs_dir=_logs_dir(logs_dir))
 
 
