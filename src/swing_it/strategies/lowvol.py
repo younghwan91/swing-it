@@ -204,7 +204,7 @@ def select_lowvol_portfolio(
     t = dates.index(asof) if asof else len(dates) - 1
 
     # 백테스트와 같은 신호 함수를 쓴다 — vol_window 를 다 채우지 못한 종목(신규 상장)은 변동성이 없는 것이지 낮은 게 아니다.
-    day = str(dates[t])
+    day = pd.Series([dates[t]]).astype(str).iloc[0]  # realized_vol_panel 과 같은 변환 — Timestamp 도 날짜만 남는다
     past = prices[prices["date"].astype(str) <= day].sort_values("date").groupby("code").tail(vol_window + 1)
     vp = realized_vol_panel(past, window=vol_window)
     vol = vp[vp["date"] == day].set_index("code")["vol"].reindex([str(c) for c in codes]).to_numpy(float)
