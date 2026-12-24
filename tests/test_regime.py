@@ -33,7 +33,8 @@ def test_binary_state_is_level_vs_ma():
 def test_three_tier_takes_half_when_between():
     lv = pd.Series([1, 2, 3, 4, 5, 4.5, 4.4], index=pd.date_range("2016-01-01", periods=7))
     s = ma_regime_state(lv, window=5, mid_window=2)
-    assert set(s.dropna().unique()) <= {0.0, 0.5, 1.0}
+    # 5일 평균 3.0·3.7·4.18, 2일 평균 4.5·4.75·4.45 → 둘 다 위, 긴 평균만 위, 긴 평균만 위
+    assert s.dropna().tolist() == [1.0, 0.5, 0.5]
 
 
 def test_state_is_lagged_so_a_clairvoyant_signal_cannot_help():
@@ -105,6 +106,19 @@ def test_rotation_null_preserves_duty_cycle_when_state_outruns_the_book():
         rot = pd.Series(np.roll(arr, k), index=used.index)
         assert rot.mean() == pytest.approx(base_duty)
         assert abs(int((rot.diff().abs() > 0).sum()) - base_sw) <= 1  # 랩 지점 1회 허용
+
+
+def test_rotation_null_scores_the_lagged_cost_net_path():
+    """실제값은 apply_switch 의 수익과 같고, 널은 그 노출을 돌린 경로의 수익이다. 시차나 비용이 빠지면 어긋난다."""
+    idx = _months(8)
+    ret = pd.Series([0.03, -0.02, 0.05, -0.04, 0.01, 0.06, -0.01, 0.02], index=idx)
+    state = pd.Series([1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0], index=idx)
+    nulls, actual = rotation_null(ret, state, lambda s: float(s.sum()), switch_cost=0.01)
+    switched, used = apply_switch(ret, state, switch_cost=0.01)
+    assert actual == pytest.approx(switched.sum())
+    e, r = np.roll(used.to_numpy(), 1), ret.iloc[1:].to_numpy()
+    cost = 0.01 * np.abs(np.diff(e, prepend=0.0)).sum()
+    assert nulls[0] == pytest.approx((e * r).sum() - cost)
 
 
 def test_percentile_of():

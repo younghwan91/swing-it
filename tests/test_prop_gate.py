@@ -158,6 +158,32 @@ def test_cost_sweep_edge_dies_monotone():
     assert all(exps[i] >= exps[i + 1] - 1e-12 for i in range(len(exps) - 1))
 
 
+def test_battery_numbers_by_hand():
+    """TRAIN·OOS·미접촉창이 섞인 5건과 0 이 아닌 비용 둘 — 판정에 쓰는 숫자를 전부 손으로 센 값과 맞춘다.
+
+    stop 0.10, 비용 0.01·0.03. OOS(진입 >= 2022-01-01)는 뒤 3건, 미접촉창(2025-07~2026-07)은 마지막 1건이다.
+    """
+    entry = np.array(["2020-06-15", "2021-06-15", "2022-06-15", "2023-06-15", "2025-09-15"])
+    ret = np.array([0.50, 0.50, 0.02, -0.10, 0.21])
+    rep = prop_gate(entry, ret, stop=0.10, costs=(0.01, 0.03), verbose=False)
+
+    # 비용 0.01 → R = 0.1, -1.1, 2.0 (평균 1/3). 비용 0.03 → -0.1, -1.3, 1.8 (평균 0.4/3).
+    lo, hi = rep["cost_sweep"]
+    assert (lo["cost"], hi["cost"]) == (0.01, 0.03)
+    assert (lo["oos_n"], hi["oos_n"]) == (3, 3)
+    assert lo["oos_expectancy_R"] == pytest.approx(1.0 / 3)
+    assert hi["oos_expectancy_R"] == pytest.approx(0.4 / 3)
+    assert rep["distribution"]["n"] == 3
+    assert rep["distribution"]["expectancy_R"] == pytest.approx(1.0 / 3)
+    # 2020·2021 폴드는 TRAIN 안이다: raw 는 세고 clean 은 뺀다. 2022 폴드는 비용이 오르면 음수가 된다.
+    f = rep["folds"]
+    assert (f["raw_positive"], f["raw_valid"]) == (4, 5)
+    assert (f["clean_oos_positive"], f["clean_oos_valid"]) == (2, 3)
+    assert (hi["raw_fold_positive"], hi["clean_fold_positive"]) == (3, 1)
+    assert rep["untouched"]["n"] == 1
+    assert rep["untouched"]["expectancy_R"] == pytest.approx(2.0)
+
+
 # --- 다중검정 원장 배선 -------------------------------------------------------
 
 def test_prop_gate_records_config_and_derives_n_trials(tmp_path, monkeypatch):

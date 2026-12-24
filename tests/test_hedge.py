@@ -62,6 +62,14 @@ def test_beta_one_hedge_removes_market_and_cuts_variance():
     assert np.allclose(hedged.to_numpy(), (long - m).to_numpy())
 
 
+def test_leveraged_inverse_needs_half_the_notional():
+    """-2× ETF 는 beta/2 만 산다 — 시장 항은 1:1 과 똑같이 지워지고 보수는 절반만 낸다."""
+    m = pd.Series([0.01, -0.02, 0.03])
+    long = pd.Series([0.02, 0.00, 0.01])
+    hedged, _ = inverse_hedged_return(long, m, leverage=2.0, beta=1.0, fee_per_period=0.002)
+    assert np.allclose(hedged.to_numpy(), (long - m - 0.001).to_numpy())
+
+
 def test_estimated_beta_hedge_falls_back_unhedged_during_warmup():
     rng = np.random.default_rng(2)
     m = pd.Series(rng.normal(0, 0.01, 100))
