@@ -1,6 +1,6 @@
 # swing-it — 코딩 에이전트 작업 지침
 
-> `AGENTS.md` 가 정본이고 `CLAUDE.md` 는 이 파일을 가리키는 심볼릭 링크다. 한쪽만 고치면 된다.
+> `AGENTS.md` 가 정본이고 `CLAUDE.md` 는 이 파일을 불러오는 한 줄(`@AGENTS.md`)이다. 규칙은 여기에만 적는다.
 
 한국 주식(KOSPI·KOSDAQ) 리서치 레포. main = 알파 심사 프레임워크(공개, MIT). 섹터 수급 관측 화면·일일 리포트는 2026-11 별도 저장소로 옮겼다(`~/git/sector-flow`).
 사용자의 실제 연구(스윙·미너비니·진화 GA·모의매매)는 대부분 **`feature-combined-strategy`**(이하 **fcs**, 작업용 워크트리
@@ -16,7 +16,7 @@
 - 쓰기는 세 곳뿐이다: `price_adjust.rebuild_adjusted_table`(→ `daily_bars_adjusted`, quant-airflow 가 운영 마운트로 실행),
   `news/judgments_db`(→ `judges`·`article_judgments`), SQLite `init_db`. 그 밖의 코드는 DB 에 쓰지 않는다.
 - `storage.py`·`price_adjust.py`·`pipeline/checks.py` 는 운영 마운트가 import 한다. 이 셋에 무거운 import 를 모듈 최상단에 더하지 않는다
-  (`storage.py:491` 의 지연 import 가 그 이유다).
+  (`storage.read_prices` 등이 pandas 를 함수 안에서 import 하는 이유다).
 - krx-quant-core 는 `==0.10.1` 핀(2026-12-21, 0.10.0 에서 올림 — kiwoom-client 상한만 `<0.8` 로 넓힌 릴리스라 코드는 0.10.0 과 같다). portfolio·risk·impact 층은 0.10.0 부터 있지만 옛 환경에서 죽지 않도록 `core_layers.core_layer()` 로만 지연 로드한다.
 
 ## 코드 컨벤션·금지 패턴
@@ -46,9 +46,11 @@
   DB 확정(06:30) 뒤 장 전 07:30~08:50. 세션 시작 때 장부 마지막 날짜를 보고 빠진 거래일이 있으면 돌린다.
 
 ## 브랜치·커밋
+- **git flow:** 작업 PR(`feat/`·`fix/`·`docs/`·`chore/`)은 `develop` 으로 열고 squash 머지한다. `main` 은 `release/x.y.z`(머지 커밋 뒤 태그 `vx.y.z`)와
+  `hotfix/`(머지 뒤 `main` 을 `develop` 에 되돌려 머지)만 받는다. 두 브랜치 모두 ruleset 이 직접 push 를 막고, 필수 검사는 최신 base 에서 통과해야 한다.
 - 커밋은 브랜치까지만. push·머지·실주문은 사용자가 명시할 때만.
 - `~/git/swing-it` 은 운영 체크아웃이다(quant-airflow 가 `/opt/swing-it:ro` 로 라이브 마운트해 `*_price_adjust` 가 돈다). main 에 두고
-  브랜치 작업은 `~/git/.harness-wt/` 아래 워크트리에서 한다 — 전역 가드가 main 이외 전환·브랜치 생성을 막는다.
+  브랜치 작업은 Orca 워크트리(`~/orca/workspaces/swing-it/<이름>`)에서 한다 — 전역 가드가 main 이외 전환·브랜치 생성을 막는다.
 - **origin 은 PUBLIC 이다.** 배포북(재현 성적표·적합된 비중·유니버스 문턱처럼 따라 할 수 있는 레시피)은 2026-08-27 에 공개 브랜치에서
   뺐다(`docs/alpha-research.md` §8 끝 — 배포북을 공개 푸시했다가 회수·히스토리 재작성한 사고). **2026-11-21 사용자 결정으로 이 규칙은
   풀렸다** — 개인정보가 없어 fcs 를 공개 origin 에 올린다(`docs/individual-trader-method.md`·`deploy/p1_satellite.json`·`research/paper/` 포함).
@@ -81,8 +83,8 @@
   fcs 에는 기존 위반이 남아 있다 — 새로 늘리지 않는다.
 
 ## 데이터 함정 (kr_quant)
-- **IMPORTANT — NXT 오염:** 2026-09-14 이후 `daily_bars`·`daily_bars_adjusted` 의 고가·저가·종가·거래량에 NXT 야간
-  체결(~19:59)이 섞였다. 시가만 정상이다. 그 날짜를 쓰는 코드는 `swing_it.krx_session.patch_prices`(fcs)로
+- **IMPORTANT — 애프터마켓 오염:** 2026-09-14 이후 `daily_bars`·`daily_bars_adjusted` 의 고가·저가·종가·거래량에 KRX 애프터마켓
+  (16:00~20:00) 체결이 섞였다(NXT 가 아니다 — `price_adjust.AFTERMARKET_FROM` 주석). 시가만 정상이다. 그 날짜를 쓰는 코드는 `swing_it.krx_session.patch_prices`(fcs)로
   분봉 09:00~15:32 정규장을 다시 만든다. 기억에 적혀 있었는데도 모의매매 첫 장부가 오염을 읽었다(730def6).
   `minute_bars.ts` 는 시간대 없는 KST라 `at time zone` 을 걸면 어긋난다(이 실수로 "오진"이라 잘못 판정한 적 있다).
   main 의 `docs/superpowers/specs/2026-10-08-swing-roadmap.md` 에 남은 "오진" 문구는 틀린 것이다.

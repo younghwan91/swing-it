@@ -103,6 +103,7 @@ uv run python scripts/make_hero.py            # 첫 화면 그림 재생성 → 
 ```bash
 uv venv && uv pip install -e ".[viz,dev]"     # TimescaleDB 를 쓰면 pg extra 를 더합니다
 cp .env.example .env                          # KR_QUANT_DB 접속정보 (비우면 로컬 SQLite 를 씁니다)
+set -a; . ./.env; set +a                      # 셸마다 한 번. sw-pead 는 .env 를 스스로 읽지 않습니다
 ```
 
 | 항목 | 설명 | 기본값 |

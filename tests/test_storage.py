@@ -31,6 +31,11 @@ def test_connect_dispatches_postgres_dsn_to_psycopg2():
     fake_module.connect.assert_called_once_with(_DSN, connect_timeout=PG_CONNECT_TIMEOUT_S)
 
 
+def test_connect_without_psycopg2_names_the_extra():
+    with patch.dict("sys.modules", {"psycopg2": None}), pytest.raises(ImportError, match="--extra pg"):
+        connect(_DSN)
+
+
 class _FakePgCon:
     """psycopg2 연결 흉내 — set_session 호출만 기록한다."""
 

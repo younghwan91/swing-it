@@ -103,7 +103,7 @@ class HttpPolicy:
 
 
 #: Idempotent judge calls (:meth:`swing_it.news.judge.BatchJudge._http`): 6 tries, waits 5, 10, 20, 40, 80 s (cap 300).
-#: Transport errors are not retried.
+#: Transport errors are retried on the same schedule — these calls change nothing on the server.
 JUDGE_HTTP = HttpPolicy(timeout_s=120.0, max_attempts=6, backoff_base_s=5.0, backoff_max_s=300.0)
 
 #: Batch create (:meth:`swing_it.news.judge.BatchJudge.submit`): only a 429 is retried (60 retries, 60 s doubling to 600 s,

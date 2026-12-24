@@ -24,7 +24,7 @@
 
 `research/experiments/pead_optimizer_b.py` 는 위 함수를 부르는 러너가 됐다. **지문 `e66f309e07de` 표에서** 옮긴 뒤의 코드가 `B.json` 의 숫자를 1e-10 안에서 재현했다(`research/logs/pead_optimizer/B_modules_parity.json`, 재현 방법은 `tests/real_db/test_b_json_reproduction.py`).
 
-**지금 표에서는 O 가 어긋난다.** 2026-11-02 16:55 재계산(052670 ×1500 등)으로 표 지문이 `400dfcc393ab` 가 됐다. R 경로는 그대로이고 O 값 333~334개가 움직인다. 최대 차는 IR 3.83e-6 또는 5.65e-6, 폴드 IR 수 e-5, 널 q95 2.2e-4, `n_dust` 정수 3 이다. IR 이 두 값인 것은 솔버 환경 차이다. cvxpy·clarabel 은 `uv.lock` 에 없고, 5.65e-6 은 cvxpy 1.9.3·clarabel 0.11.1 에서 쟀다. **코드가 만든 차이는 아니다.** 옮기기 전 코드(`03fee83`)를 같은 표·같은 환경에서 돌린 출력과 값 830개가 차이 0 이다(이 대조는 IC 를 `B.json` 입력으로 넣었다). 재현 시험은 지문을 먼저 본다. B.json 과 같은 표면 B.json 과 정확히 대조한다. 다른 표면 O 밖은 B.json 과 정확히, 전체는 `SWING_IT_B_BASELINE`(옛 트리 출력)과 정확히 대조하고, 베이스라인이 없으면 "판정 불가"로 실패한다. O 가 B.json 과 얼마나 다른지는 보고만 한다.
+**지금 표에서는 O 가 어긋난다.** 2026-11-02 16:55 재계산(052670 ×1500 등)으로 표 지문이 `400dfcc393ab` 가 됐다. R 경로는 그대로이고 O 값 333~334개가 움직인다. 최대 차는 IR 3.83e-6 또는 5.65e-6, 폴드 IR 수 e-5, 널 q95 2.2e-4, `n_dust` 정수 3 이다. IR 이 두 값인 것은 솔버 환경 차이다. 그때 cvxpy·clarabel 은 `uv.lock` 에 없었고(2026-12-24 `portfolio` extra 로 넣었다), 5.65e-6 은 cvxpy 1.9.3·clarabel 0.11.1 에서 쟀다. **코드가 만든 차이는 아니다.** 옮기기 전 코드(`03fee83`)를 같은 표·같은 환경에서 돌린 출력과 값 830개가 차이 0 이다(이 대조는 IC 를 `B.json` 입력으로 넣었다). 재현 시험은 지문을 먼저 본다. B.json 과 같은 표면 B.json 과 정확히 대조한다. 다른 표면 O 밖은 B.json 과 정확히, 전체는 `SWING_IT_B_BASELINE`(옛 트리 출력)과 정확히 대조하고, 베이스라인이 없으면 "판정 불가"로 실패한다. O 가 B.json 과 얼마나 다른지는 보고만 한다.
 
 **IC 절은 기본으로 건너뛴다.** IC 패널은 `load_risk_inputs(2016-11-01)` 에 준비 400일이 붙어 약 2015-09 부터 읽는다. 2009~2016-08 잠금 대역에 걸린다. 그래서 기본 재현은 `B.json` 의 `ic_by_year` 를 입력으로 쓰고 `ic` 절을 대조하지 않는다. 그 표에서 IC 자체가 재현되는지는 지금 보지 않은 것이다.
 
@@ -40,13 +40,13 @@
 
 **5단계의 한계.** N1(라벨 섞기)은 학습 경로 스모크다. 누출 검사가 아니다. 주입한 누출 6종을 하나도 못 잡았다. 누출은 절단 동일성과 `check_forecast` 로 본다. ML 연구는 닫혔고 `check_forecast` 를 안 부른 채 끝났다. 새 예측 러너는 거래일 달력을 넘겨 부른다.
 
-**7단계 알려진 결함 — 재사용 전에 고칠 것.** 얼린 칸(거래 불가 보유)이 표류로 종목 상한·업종 밴드를 넘으면 문제가 infeasible 이 되어 O 북이 그 스텝을 멈춘다(B 2022-04-06 k=33 `solver_fail`). 얼린 칸을 분리하면 O 숫자가 바뀌어 코드는 고치지 않았다. **사전등록 정정이 필요하다.** 새 연구는 이 수정과 `BookSpec(min_names_after_nan=True, strict_lam_cause=True)` 를 함께 쓴다. `simulate` 의 기본 `DEFAULT_SPEC` 이 둘을 끄는 것은 B 재현 때문이다. `max_turnover` 는 Σ|Δw|(매수 + 매도 합)이고 편도가 아니다. O 재현은 cvxpy·clarabel 판에 달린다. `uv.lock` 에 없어 새 환경에서 5e-6 안팎 움직였다.
+**7단계 알려진 결함 — 재사용 전에 고칠 것.** 얼린 칸(거래 불가 보유)이 표류로 종목 상한·업종 밴드를 넘으면 문제가 infeasible 이 되어 O 북이 그 스텝을 멈춘다(B 2022-04-06 k=33 `solver_fail`). 얼린 칸을 분리하면 O 숫자가 바뀌어 코드는 고치지 않았다. **사전등록 정정이 필요하다.** 새 연구는 이 수정과 `BookSpec(min_names_after_nan=True, strict_lam_cause=True)` 를 함께 쓴다. `simulate` 의 기본 `DEFAULT_SPEC` 이 둘을 끄는 것은 B 재현 때문이다. `max_turnover` 는 Σ|Δw|(매수 + 매도 합)이고 편도가 아니다. O 재현은 cvxpy·clarabel 판에 달린다. `uv.lock` 에 없던 때 새 환경에서 5e-6 안팎 움직였다. 지금은 `portfolio` extra 가 두 판을 고정한다.
 
 **8단계 비용의 한계.** KOSPI 반스프레드 5bp 는 2017~22 틱 하한 미만이다. 1배는 그 구간에서 낙관이고 2배가 덮는다(B 영향 상한 4.4bp). 2배는 세금까지 두 배다. ADV 는 core `_trailing_adv` 가 관측 1개로도 평균을 내므로 새 연구는 `trailing_adv(min_obs=ADV_MIN_OBS)` 를 쓴다(B 재현은 그대로). core 쪽 메모(이 PR 범위 밖): `costs/impact.py` 의 ADV 가드는 하한뿐이라 원을 다시 ×1e6 한 값이 통과한다. `costs/tax.py` 의 시행일은 2차 출처다.
 
 **11단계의 범위.** 전진 모니터링은 구현되지 않았다. 귀속은 백테스트 전용이다. core `load_risk_inputs` 가 `end` ≥ 2026-09-14 를 거부하므로 지금 경로로는 전진 구간을 귀속할 수 없다. 페이퍼 장부 경보는 quant-airflow paper-monitor 쪽 일이다. 11단계가 열려도 볼 것이 없다는 뜻이다. `attribution_report` 의 평균 몫은 귀속 합이 분모다(B: 0.896). 실제 수익 기준(0.806)과 부호 있는 차는 `detail=True` 로 낸다. 기본 끔은 B 재현 때문이다. core `rolling_ic` 의 `date` 는 신호일이고 라벨이 끝나 알게 된 날이 아니다. 모니터링에 쓰면 h+1 거래일을 미뤄 읽는다.
 
-**core 의존.** core 층(기본 핀 `krx-quant-core==0.10.1` 에는 있고 옛 0.7.0 에는 없다)은 부를 때 import 하고, 없으면 `CoreLayerMissing` 이 설치 방법을 말한다. `trade_costs` 의 충격비용, `o_target` 의 최적화기, 위험모델, `factor_attribution` 이 그렇다. 비용을 끈 순위 북(`Flags(costs=False)`)은 기본 핀에서 돈다. 나머지 시험은 CI `research` 잡이 core `8286e3e`·cvxpy 1.9.3·clarabel 0.11.1 로 돌리고, 거기서는 건너뛰면 실패다. O 골든은 실제 솔버 값이 아니라 `03fee83` 에서 녹화한 응답을 재생해 솔버 밖만 1e-9 로 잰다(`tests/test_pead_optimizer_book_golden.py`). 실제 솔버는 한 번만 돌려 불변식과 상태를 본다.
+**core 의존.** core 층(기본 핀 `krx-quant-core==0.10.1` 에는 있고 옛 0.7.0 에는 없다)은 부를 때 import 하고, 없으면 `CoreLayerMissing` 이 설치 방법을 말한다. `trade_costs` 의 충격비용, `o_target` 의 최적화기, 위험모델, `factor_attribution` 이 그렇다. 비용을 끈 순위 북(`Flags(costs=False)`)은 기본 핀에서 돈다. 나머지 시험은 CI `research` 잡이 `portfolio` extra(core 핀·cvxpy 1.9.3·clarabel 0.11.1)로 돌리고, 거기서는 건너뛰면 실패다. O 골든은 실제 솔버 값이 아니라 `03fee83` 에서 녹화한 응답을 재생해 솔버 밖만 1e-9 로 잰다(`tests/test_pead_optimizer_book_golden.py`). 실제 솔버는 한 번만 돌려 불변식과 상태를 본다.
 
 ## 경계 검사
 
@@ -101,7 +101,7 @@ pass·skip 은 앞 단계가 열려 있어야 적힌다. fail 은 언제든 적�
 
 ## 새 연구를 더하는 법
 
-`examples/pipeline_rank_book.py` 가 합성 데이터로 끝까지 도는 예다. 선언하고, 데이터를 읽기 전에 게이트를 부르고, 단계마다 위 표의 함수를 부른다. 게이트 앞에는 인자 파싱만 온다. 조건문 안 호출은 호출로 치지 않는다.
+`examples/pipeline_rank_book.py` 가 합성 데이터로 쓴 예다. 그대로 실행하면 앞 단계 증거가 없어 `StageGateError` 로 멈춘다 — 게이트가 하는 일이다. 계산만 보려면 `run(synthetic_inputs())` 를 부른다(`tests/test_pipeline_example_study.py`). 선언하고, 데이터를 읽기 전에 게이트를 부르고, 단계마다 위 표의 함수를 부른다. 게이트 앞에는 인자 파싱만 온다. 조건문 안 호출은 호출로 치지 않는다.
 
 ```python
 from swing_it.book.accounting import check_invariants, simulate

@@ -73,7 +73,7 @@ The 8-check gate, 11-stage pipeline, repository layout, environment variables an
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Data flow, module dependency graph, DB / env var / external API interfaces (Korean) |
 | [`AUDIT_MASTER.md`](AUDIT_MASTER.md) | Static code audit findings and graded patch roadmap (Korean) |
 | [`ROADMAP.md`](ROADMAP.md) | Remaining audit work by priority, tracking issues, and next architecture steps (Korean) |
-| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents; `CLAUDE.md` links to this file (Korean) |
+| [`AGENTS.md`](AGENTS.md) | Instructions for coding agents; `CLAUDE.md` imports this file (Korean) |
 | [`docs/alpha-research.md`](docs/alpha-research.md) | Full verdict logs, gate architecture, edge anatomy, guardrail lints, data schema (Korean) |
 | [`docs/GUARDRAILS.md`](docs/GUARDRAILS.md) | Canonical research discipline — pre-registration template & definition of done (Korean) |
 | [`docs/PIPELINE.md`](docs/PIPELINE.md) | 11 stages — stage functions, gate rules, adding a study, what it cannot prevent (Korean) |

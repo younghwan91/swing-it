@@ -114,3 +114,16 @@ def test_staggered_output_is_labelled_as_before_costs(monkeypatch, tmp_path, cap
 def test_cost_charged_path_carries_no_before_costs_label(monkeypatch, tmp_path, capsys):
     _run(monkeypatch, tmp_path, [])   # 롱온리 집중 — 측정 회전율 × 편도 0.18% 를 뗀다
     assert "비용 미차감" not in capsys.readouterr().out
+
+
+def test_empty_price_table_exits_with_directions(monkeypatch, tmp_path):
+    """처음 써 보는 사람의 빈 SQLite. pandas 의 병합 오류 대신 무엇을 지정할지 말한다. DSN 은 찍지 않는다."""
+    csv = tmp_path / "earnings.csv"
+    _data()[1].to_csv(csv, index=False)
+    monkeypatch.setattr(storage, "connect", lambda db: _Con())
+    monkeypatch.setattr(storage, "read_prices", lambda con, **kw: pd.DataFrame(
+        columns=["code", "date", "close", "trade_value"]))
+    monkeypatch.setattr(sys, "argv", ["sw-pead", "--db", "postgresql://u:pw@h/d", "--earnings-csv", str(csv), "--no-value"])
+    with pytest.raises(SystemExit, match="KR_QUANT_DB") as e:
+        pead.main()
+    assert "pw@h" not in str(e.value)

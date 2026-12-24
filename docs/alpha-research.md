@@ -65,8 +65,7 @@ uv run python research/experiments/prop_gate.py     # 심사 배터리 전체 + 
 가설들에 그대로 돌아간다.
 
 레시피 API 로 파라미터를 스윕하는 예제는 [`examples/pead_sweep_via_recipe.py`](../examples/pead_sweep_via_recipe.py)
-에 있다. 이쪽은 **DB 가 필요하다** — 빈 로컬 SQLite 로 돌리면 표본이 몇 건뿐이라
-숫자가 뜨긴 해도 아무 의미가 없다.
+에 있다. 합성 패널로 돌아 DB 가 필요 없다 — API 를 보여 주는 예라 숫자에는 의미가 없다.
 
 ## 1. 연구 원칙
 
@@ -265,6 +264,12 @@ src/swing_it/
 ├── storage.py           # 읽기 전용 DB 접근. read_prices/read_earnings/read_supply_demand 가
 │                        #   유일한 정문 — 폐지종목 포함·정정공시 버전을 로딩 시점에 검사한다
 ├── price_adjust.py      # 기업행동 백조정 (airflow DAG 가 in-place 실행)
+├── settings.py          # 환경 변수와 HTTP 재시도 규칙
+├── schemas.py           # 표·원장의 열 정의
+├── core_layers.py       # krx-quant-core 의 portfolio·risk·impact 층 지연 로드
+├── pipeline/            # 11단계 게이트 · PIPELINE.jsonl 원장 · 단계 입력 검사
+├── book/                # 포트폴리오 북 — 순위·최적화 구성, 위험모델, 비용, 회계, 널
+├── news/                # 기사 LLM 판정(Batch API) · 판정 원장
 ├── engine/              # 백테스트 회계: 횡단면 시뮬(rank-tilt·staggered), 패널 캐시,
 │                        #   지표(Sharpe·MDD·Newey-West), 선언적 recipe API
 ├── validation/          # walk-forward·purge/embargo·민감도·BO 목적함수·생존편향 스멜테스트
@@ -306,6 +311,9 @@ research/
 | (g2) | `supply_demand JOIN stocks` — 현재 상장 마스터와의 조인이라 WHERE 절 없이도 폐지분이 빠진다 |
 | (h) | 코드 없는 VERDICT — (b)의 역방향. 러너가 등록·실재하거나 "재현 불가 고지"를 명시해야 한다 |
 | (i) | 커밋 신원 불일치 — 최근 30개 커밋의 author·committer 가 `git config user.email` 과 달라도 실패한다. 커밋할 때 신원을 덮어써 의도치 않은 주소가 **공개** 이력에 박히는 것을 막는다 |
+| (j) | `ml_forecast_*.py` 가 수급·공매도처럼 폐지 종목의 정의가 다른 원천을 읽는 것 |
+| (k) | 파이프라인 순서 — 러너의 `PIPELINE` 선언과 `require_stage` 호출 누락, 원장 해시 사슬·증거 불일치, 원장 되쓰기 |
+| (l) | `require_execution_approval` 없이 주문 API 를 쓰는 것 |
 
 린트는 `.claude/worktrees`(에이전트용 레포 복사본)·`.venv`·`node_modules` 를 건너뛴다. 그
 아래는 같은 파일의 사본이라, 안 걸러내면 같은 위반이 두 번 세어지고 작업 중인 남의 코드로

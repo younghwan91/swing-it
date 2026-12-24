@@ -156,11 +156,10 @@
    쓰던 수급/신용/공매도/섹터 피처까지 4,373줄. 재발은 린트 **(g2)** 가 막는다
    (여러 줄 SQL 도 잡도록 파일 전체를 스캔한다).
 
-   남은 사실은 그대로다: `read_prices` 같은 **정문이 `supply_demand` 에는 없다.**
-   지금 이 경로를 쓰는 건 `research/signals/contrarian_retail.py` 하나이며,
-   `individual IS NOT NULL` 필터가 폐지분을 배제한다는 점이 코드에 명시돼 있다(위 문단의
-   부분 커버리지 때문). 기각된 알파라 판정에는 영향이 없지만, 수급 기반 알파를 다시
-   세운다면 정문부터 만들어야 한다.
+   그 뒤 정문이 생겼다: 수급은 `storage.read_supply_demand` 로 읽는다. 폐지 종목은
+   `individual` 이 NULL 이라, 그 열을 쓰려면 폐지분을 포기한다고 인자로 명시해야 한다.
+   `research/signals/contrarian_retail.py` 는 정문 전에 쓴 코드로 `individual IS NOT NULL`
+   필터가 폐지분을 뺀다. 기각된 알파라 판정에는 영향이 없다.
 
 3. **정정공시 룩어헤드 — 코드는 처리하지만 자료가 없다(2026-11-02 정정).** 2026-08 전에는 버전 이력이
    없어 그때의 정정치가 첫 값처럼 들어 있고, 혼입 정도는 측정하지 않았다. 아래 경로는 이력이 생긴 뒤부터만 보호한다.
@@ -238,7 +237,7 @@
    폴드 경계에서 `max_hold`만큼 진입을 purge하고 embargo 완충. 테스트 추가.
 2. ~~**생존편향**~~ **완료** → `storage.read_prices()` 가 로딩 시점에 폐지 종목 포함을
    assert 하고, `check_guardrails` (g) 가 우회(직접 SELECT)를 막는다. 폐지 손실 실현은
-   `delisting_exit=True`. cap 기반 유니버스는 상장주식수 폐지분이 없어 미해결로 남는다.
+   `delisting_exit=True`. cap 기반 유니버스의 상장주식수 폐지분은 2026-08-15 에 채웠다(§4 공백 2).
 3. ~~**다중검정 원장**~~ **완료** → `diagnostics.trials` 원장 + `prop_gate(config=)` 자동 기록,
    `gate_report(..., n_trials=)` 가 Deflated Sharpe / t-haircut 필드를 반환한다.
    (리포터 원칙 유지 — 판정 아닌 숫자.) 누락은 `check_guardrails` (e) 가 잡는다.

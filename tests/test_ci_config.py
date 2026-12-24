@@ -187,6 +187,11 @@ def test_identity_guard_fails_when_the_range_cannot_be_read(tmp_path):
     assert r.returncode != 0 and "이상 없음" not in r.stdout
 
 
+def test_claude_md_imports_agents_md():
+    """``@`` 가 없으면 Claude 세션은 파일 이름만 읽고 규칙을 하나도 못 받는다(#52 뒤로 그랬다)."""
+    assert (REPO / "CLAUDE.md").read_text(encoding="utf-8").splitlines()[0] == "@AGENTS.md"
+
+
 # --- 로컬 훅과 CI 의 일치 --------------------------------------------------------
 
 def test_ruff_pre_commit_rev_matches_dev_pin():

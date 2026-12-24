@@ -73,7 +73,7 @@ uv run python research/experiments/prop_gate.py   # 심사 배터리 + 무작위
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 데이터 흐름 · 모듈 의존 그래프 · DB·환경 변수·외부 API 명세 |
 | [`AUDIT_MASTER.md`](AUDIT_MASTER.md) | 정적 코드 감사 결과와 등급별 패치 로드맵 |
 | [`ROADMAP.md`](ROADMAP.md) | 감사 뒤 남은 작업의 우선순위·이슈 목록과 아키텍처 확장 계획 |
-| [`AGENTS.md`](AGENTS.md) | 코딩 에이전트 작업 지침 (`CLAUDE.md`는 이 파일의 링크) |
+| [`AGENTS.md`](AGENTS.md) | 코딩 에이전트 작업 지침 (`CLAUDE.md`는 이 파일을 불러오는 한 줄) |
 | [`docs/alpha-research.md`](docs/alpha-research.md) | 판정 기록 전문 · 게이트의 구조 · 엣지의 해부 · 가드레일 린트 · 데이터 스키마 |
 | [`docs/GUARDRAILS.md`](docs/GUARDRAILS.md) | 연구 규율 원본 — 사전등록 템플릿·완료 정의 |
 | [`docs/PIPELINE.md`](docs/PIPELINE.md) | 11단계 — 단계별 함수, 게이트 규칙, 새 연구를 더하는 법, 막지 못하는 것 |
