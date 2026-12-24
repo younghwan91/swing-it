@@ -563,6 +563,17 @@ def test_main_is_wired_to_the_pipeline_rules(lint, tmp_path, monkeypatch, capsys
     assert "[pipeline]" in capsys.readouterr().out
 
 
+def test_main_calls_every_rule(lint, monkeypatch, capsys):
+    """규칙을 더하고 main() 에 안 넣거나 호출을 지우면 그 규칙은 조용히 죽는다 — 모듈의 check_* 전부를 본다."""
+    rules = [name for name in vars(lint) if name.startswith("check_")]
+    assert len(rules) >= 15, rules
+    for name in rules:
+        monkeypatch.setattr(lint, name, lambda name=name: [f"<{name}>"])
+    assert lint.main() == 1
+    out = capsys.readouterr().out
+    assert [name for name in rules if f"<{name}>" not in out] == []
+
+
 def test_ci_runs_the_guardrail_lint_on_pull_requests():
     """이 린트가 CI 단계라는 전제가 깨지면 위 규칙은 전부 부탁이 된다."""
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")

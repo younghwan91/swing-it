@@ -57,6 +57,15 @@ def test_expanding_combo_is_lookahead_safe():
     # First `min_periods` months have no prior-only weights -> dropped.
     assert len(exp) == 60 - 24
     assert exp.notna().all()
+    # t 달 뒤의 수익을 바꿔도 t 까지의 값은 그대로다 — 전체 표본 변동성을 쓰면 여기서 달라진다.
+    t = 40
+    future = {k: s.where(np.arange(60) <= t, s * 7.0) for k, s in sm.items()}
+    moved = expanding_inverse_vol(future, min_periods=24)
+    cut = sm["A"].index[t]
+    pd.testing.assert_series_equal(moved[:cut], exp[:cut])
+    # 첫 달을 손으로: 가중치는 앞 24개월 표준편차의 역수.
+    inv = {k: 1.0 / s.iloc[:24].std(ddof=1) for k, s in sm.items()}
+    assert np.isclose(exp.iloc[0], sum(inv[k] * sm[k].iloc[24] for k in sm) / sum(inv.values()))
 
 
 def test_series_metrics_reports_sharpe_and_mdd():
