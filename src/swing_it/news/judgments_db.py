@@ -435,6 +435,30 @@ class JudgmentLedger:
         self._kmap = kmap
         self._registered = False
 
+    def preflight(self, keys: list[str]) -> dict[str, tuple[str, str]]:
+        """이 쌍들을 원장에 적을 수 있는지 본다 — 키를 풀고 judge 를 등록한다. 제출 전에 부른다.
+
+        Args:
+            keys: 쌍 키.
+
+        Returns:
+            쌍 키 → (``news_articles.id``, 종목 코드).
+
+        Raises:
+            UnmappedKeys: 하나라도 못 풀 때(등록도 하지 않는다).
+            JudgeCollision: judge 등록이 충돌할 때.
+        """
+        if self._kmap is None:
+            self._kmap = key_map(self.con)
+        resolved, missing = resolve_keys(keys, self._kmap)
+        if missing:
+            raise UnmappedKeys(f"{len(missing)} 개 쌍 키를 news_articles.id 로 못 푼다, 예: {missing[:3]}")
+        if not self._registered:
+            register_judge(self.con, self.spec)
+            self._registered = True
+        self.con.commit()  # 배치를 기다리는 몇 시간 동안 트랜잭션을 열어 두지 않는다
+        return resolved
+
     def record(self, entries: list[dict]) -> dict[str, int]:
         """배치 결과를 원장에 쓴다(judge 는 처음 쓸 때 등록).
 
@@ -451,14 +475,7 @@ class JudgmentLedger:
         """
         if not entries:
             return {"inserted": 0, "updated": 0, "unchanged": 0}
-        if self._kmap is None:
-            self._kmap = key_map(self.con)
-        resolved, missing = resolve_keys((e["key"] for e in entries), self._kmap)
-        if missing:
-            raise UnmappedKeys(f"{len(missing)} 개 쌍 키를 news_articles.id 로 못 푼다, 예: {missing[:3]}")
-        if not self._registered:
-            register_judge(self.con, self.spec)
-            self._registered = True
+        resolved = self.preflight([e["key"] for e in entries])
         rows = [
             judgment_row(*resolved[e["key"]], self.spec.judge, e["input_hash"], output=e.get("output"),
                          error=e.get("error"), judged_at=e["judged_at"], judged_at_exact=e["judged_at_exact"],

@@ -43,7 +43,16 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from swing_it.news.judge import BATCH_DISCOUNT, CHUNK, MODEL, USAGE_FIELDS, BatchJudge, build_request, custom_id_of
+from swing_it.news.judge import (
+    BATCH_DISCOUNT,
+    CHUNK,
+    MODEL,
+    USAGE_FIELDS,
+    BatchJudge,
+    build_request,
+    custom_id_of,
+    request_input_hash,
+)
 from swing_it.news.prompt import (
     _SYSTEM,
     RUBRIC,
@@ -311,15 +320,16 @@ def _batch_flow(
     """
     with _client() as client:
         bj = _batch_judge(client, state)
-        if adopt:
-            bj.adopt_batch(adopt)
-        _collect_batches(bj, on_result)
-        todo = build()
-        if not todo:
-            return
-        print(f"batch: {len(todo)} requests -> {state}")
-        _submit_batches(bj, todo)
-        _collect_batches(bj, on_result)
+        with bj.exclusive():
+            if adopt:
+                bj.adopt_batch(adopt)
+            _collect_batches(bj, on_result)
+            todo = build()
+            if not todo:
+                return
+            print(f"batch: {len(todo)} requests -> {state}")
+            _submit_batches(bj, todo)
+            _collect_batches(bj, on_result)
 
 
 class _Stopped(Exception):
@@ -749,6 +759,32 @@ def needs_call(row: dict | None, retry_unknown: bool = False) -> bool:
     return reason == "api" or (reason == "unknown" and retry_unknown)
 
 
+def _refuse_other_prompt(rows: dict[str, dict], state: Path, hashes: dict[str, str], out_path: Path) -> None:
+    """이미 있는 답(수집 전 배치 포함)이 지금 프롬프트의 답인지 본다. 아니면 옛 프롬프트의 점수가 새 프롬프트 것으로 적힌다.
+
+    Args:
+        rows: 쌍 키 → 결과 파일의 마지막 행.
+        state: 배치 상태 파일.
+        hashes: 쌍 키 → 지금 보낼 입력의 해시.
+        out_path: 결과 파일(메시지용).
+
+    Raises:
+        SystemExit: 다른 입력에 대한 답이 하나라도 있을 때.
+    """
+    old = {k: r["input_hash"] for k, r in rows.items() if r.get("input_hash")}
+    if state.exists():
+        for b in json.loads(state.read_text(encoding="utf-8"))["batches"]:
+            if not b.get("processed"):
+                sent = b.get("input_hashes") or {}
+                old.update({key: sent[cid] for cid, key in b["custom_ids"].items() if cid in sent})
+    changed = [k for k, h in old.items() if k in hashes and hashes[k] != h]
+    if changed:
+        sys.exit(f"{out_path}: {len(changed)}건이 지금과 다른 프롬프트·입력에 대한 답이다 — 새 변형 이름이나 --rep 를 쓴다")
+    no_hash = sum(k in hashes and not r.get("input_hash") for k, r in rows.items())
+    if no_hash:
+        print(f"  입력 해시가 없는 옛 행 {no_hash}건 — 지금 프롬프트의 답인지 확인할 수 없다")
+
+
 def cmd_eval(args: argparse.Namespace) -> None:
     """``eval`` — 변형 하나를 한 split 에서 채점하고 요약을 :data:`RUNS` ``/summary.jsonl`` 에 덧붙인다.
 
@@ -774,6 +810,9 @@ def cmd_eval(args: argparse.Namespace) -> None:
     out_path = RUNS / f"{args.variant}_{args.split}_r{args.rep}.jsonl"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     rows = {r["key"]: r for r in _rows(out_path)}
+    state_path = out_path.with_name(out_path.stem + ".state.json")
+    hashes = {k: request_input_hash({"custom_id": k, "params": haiku_request(sample[k], args.variant)}) for k in keys}
+    _refuse_other_prompt(rows, state_path, hashes, out_path)
     unknown = sum(fail_reason(rows[k]) == "unknown" for k in keys if k in rows and rows[k].get("v") is None)
     if unknown and not args.retry_unknown:
         print(f"  사유 없는 옛 실패 행 {unknown}건은 다시 묻지 않고 실패로 센다(--retry-unknown 이면 재시도)")
@@ -794,6 +833,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
             Args:
                 row: 기록 행.
             """
+            row = {**row, "input_hash": hashes.get(row["key"])}
             rows[row["key"]] = row
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
             fh.flush()
@@ -802,7 +842,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
             _run_sync(_haiku_one, [(sample[k], args.variant) for k in todo()], args.workers, write)
         else:
             _batch_flow(
-                out_path.with_name(out_path.stem + ".state.json"),
+                state_path,
                 lambda: [(k, haiku_request(sample[k], args.variant)) for k in todo()],
                 lambda k, res: write(_haiku_result_row(k, res)),
                 args.adopt_batch,

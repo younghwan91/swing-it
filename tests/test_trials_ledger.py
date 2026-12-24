@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 import pytest
 
 from swing_it.diagnostics.trials import (
@@ -88,3 +89,22 @@ def test_recording_after_a_lost_final_newline_keeps_both_trials(tmp_path):
     p.write_text(p.read_text(encoding="utf-8").rstrip("\n"), encoding="utf-8")
     record_trial("x", CFG_B, logs_dir=tmp_path)
     assert count_trials("x", logs_dir=tmp_path) == 2
+
+
+def test_numpy_values_count_like_python_values(tmp_path):
+    """긴 배열은 str() 에서 '...' 로 줄어 두 config 가 한 시행이 됐고, np.int64(5) 와 5 는 두 시행이 됐다."""
+    a = np.arange(2000)
+    b = a.copy()
+    b[1000] = -1
+    for cfg in ({"w": a}, {"w": b}, {"w": a.tolist()}):
+        record_trial("arrays", cfg, logs_dir=tmp_path)
+    assert count_trials("arrays", logs_dir=tmp_path) == 2
+    for cfg in ({"n": 5, "on": True, "c": (1, 2)}, {"n": np.int64(5), "on": np.bool_(True), "c": [np.int64(1), 2]}):
+        record_trial("scalars", cfg, logs_dir=tmp_path)
+    assert count_trials("scalars", logs_dir=tmp_path) == 1
+    assert config_fingerprint(CFG_A) == read_trials_fingerprint(tmp_path)
+
+
+def read_trials_fingerprint(tmp_path) -> str:
+    """numpy 가 없는 config 의 지문은 그대로다 — 기존 원장과 맞물린다."""
+    return record_trial("plain", CFG_A, logs_dir=tmp_path)

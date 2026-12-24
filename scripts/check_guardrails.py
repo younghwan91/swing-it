@@ -34,6 +34,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -95,7 +96,7 @@ def check_src_no_research_import() -> list[str]:
 def check_gates_have_verdict() -> list[str]:
     """(b) 각 *_gate.py 에 대응 VERDICT.md 가 있어야 한다(EXEMPT/OVERRIDE 규약 적용)."""
     out = []
-    for p in sorted(EXPERIMENTS.glob("*_gate.py")):
+    for p in (q for q in _iter_py(EXPERIMENTS) if q.stem.endswith("_gate")):
         stem = p.stem                       # 예: pullback_prop_gate
         if stem in GATE_EXEMPT:
             continue
@@ -227,19 +228,10 @@ def check_no_raw_earnings_select() -> list[str]:
 _LEDGER_ENTRYPOINTS = ("prop_gate", "gate_sim")
 
 
-def _called_name(node: ast.Call) -> str | None:
-    f = node.func
-    if isinstance(f, ast.Name):
-        return f.id
-    if isinstance(f, ast.Attribute):
-        return f.attr
-    return None
-
-
 def check_gates_record_trials() -> list[str]:
     """(e) prop_gate/gate_sim 호출은 각각 config= 를 동반해야 한다(호출 지점 단위)."""
     out = []
-    for p in _iter_py(EXPERIMENTS):
+    for p in _iter_py(REPO / "research"):
         if p.stem in GATE_EXEMPT:
             continue
         text = p.read_text(encoding="utf-8")
@@ -253,13 +245,13 @@ def check_gates_record_trials() -> list[str]:
             n.name for n in ast.walk(tree)
             if isinstance(n, ast.FunctionDef) and n.name in _LEDGER_ENTRYPOINTS
         }
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            name = _called_name(node)
+        names = _Names(tree)
+        for node in _call_nodes(tree):
+            name = names.name(node)
             if name not in _LEDGER_ENTRYPOINTS or name in defined_here:
                 continue
-            if any(kw.arg == "config" for kw in node.keywords):
+            if any(kw.arg == "config" and not (isinstance(kw.value, ast.Constant) and kw.value.value is None)
+                   for kw in node.keywords):
                 continue
             out.append(
                 f"[trials] {p.relative_to(REPO)}:{node.lineno} — {name}() 에 config= 를 "
@@ -272,16 +264,18 @@ def check_gates_record_trials() -> list[str]:
 # (f) *_gate.py 는 공용 하버스(prop_gate)를 재사용해야 한다. 자체 배터리를 새로 짜면
 # 음성대조·비용 2배 스트레스·손안댄창·R분포·fragility 중 무엇이 빠졌는지 아무도 모른다
 # (GUARDRAILS §4 공백 6·7 — 실제로 pead_gate 가 그 상태였다). 동일 잣대 강제.
-_USES_HARNESS = re.compile(r"\bprop_gate\s*\(")
-
-
 def check_gates_use_shared_harness() -> list[str]:
-    """(f) *_gate.py 는 prop_gate 하버스를 통과시켜야 한다."""
+    """(f) *_gate.py 는 prop_gate 하버스를 통과시켜야 한다. 주석·docstring 에 적힌 이름은 호출이 아니다."""
     out = []
-    for p in sorted(EXPERIMENTS.glob("*_gate.py")):
-        if p.stem in GATE_EXEMPT:
+    for p in _iter_py(EXPERIMENTS):
+        if not p.stem.endswith("_gate") or p.stem in GATE_EXEMPT:
             continue
-        if _USES_HARNESS.search(p.read_text(encoding="utf-8")):
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+        except SyntaxError as exc:                      # 파싱 실패는 침묵시키지 않는다
+            out.append(f"[harness] {p.relative_to(REPO)} — 파싱 실패: {exc}")
+            continue
+        if "prop_gate" in map(_Names(tree).name, _call_nodes(tree)):
             continue
         rel = p.relative_to(REPO)
         out.append(
@@ -542,7 +536,7 @@ PIPELINE_LOGS_GRANDFATHER = frozenset({
 #: 데이터를 읽는 호출 — research/**·scripts/** 에서 부르면 선언을 요구한다.
 _DATA_READS = frozenset({
     "read_prices", "read_earnings", "read_supply_demand", "read_raw_close", "read_investor_trend",
-    "read_research_reports", "read_sql", "read_sql_query", "read_sql_table",
+    "read_research_reports", "read_periodic_filings", "read_seam_sources", "read_shares_outstanding", "read_sql", "read_sql_query", "read_sql_table",
 })
 #: 이 호출이 있으면 9단계 이상이다. 1단계로 선언하면 앞 단계가 없어 게이트가 비어 버린다.
 _BACKTEST_NAMES = frozenset({"simulate", "prop_gate", "gate_sim", "run_recipe"})
@@ -849,6 +843,21 @@ def _end_may_be_none(end: ast.expr, cli_none: set[str]) -> bool:
     return isinstance(end, ast.Attribute) and isinstance(end.value, ast.Name) and end.attr in cli_none
 
 
+def _open_ended_read(tree: ast.Module, names: _Names, calls: list[ast.Call]) -> "str | None":
+    """``end=`` 없는 ``read_prices`` 의 위반 사유. 없으면 ``None``."""
+    cli_none = _cli_options_defaulting_to_none(tree)
+    for n in calls:
+        if names.name(n) != "read_prices":
+            continue
+        end = next((k.value for k in n.keywords if k.arg == "end"), None)
+        if end is None:
+            return "read_prices 에 end= 가 없다 — 2026-09-14~ 애프터마켓 오염 구간까지 읽는다(docs/PIPELINE.md 2단계)."
+        if _end_may_be_none(end, cli_none):
+            return (f"read_prices 의 end={ast.unparse(end)} 가 None 일 수 있다 — None 이면 표 전체, "
+                    "2026-09-14~ 애프터마켓 오염 구간까지 읽는다(docs/PIPELINE.md 2단계). 날짜를 준다.")
+    return None
+
+
 def _pipeline_problem(tree: ast.Module, gate, names: _Names, calls: list[ast.Call]) -> "str | None":
     """파일 하나의 선언 위반 사유. 문제 없으면 ``None``. ``calls`` 는 파일의 호출 전부(:func:`_call_nodes`)."""
     library = _module_constant(tree, "PIPELINE_LIBRARY")
@@ -859,7 +868,7 @@ def _pipeline_problem(tree: ast.Module, gate, names: _Names, calls: list[ast.Cal
             return "PIPELINE_LIBRARY 는 사유 문자열이어야 한다."
         if _has_main_guard(tree) or _library_runs_at_import(tree, names):
             return "PIPELINE_LIBRARY 인데 진입점이 있다 — 러너면 PIPELINE 을 선언한다."
-        return problem
+        return problem or _open_ended_read(tree, names, calls)
     if declared is None:
         return ('PIPELINE = ("<study>", <단계>) 선언이 없다. 러너가 아니면 PIPELINE_LIBRARY = "<사유>" 를 적는다. '
                 "면제 목록은 늘리지 않는다.")
@@ -878,16 +887,8 @@ def _pipeline_problem(tree: ast.Module, gate, names: _Names, calls: list[ast.Cal
                 "앞 단계로 적으면 게이트가 비어 버린다.")
     if problem:
         return problem
-    cli_none = _cli_options_defaulting_to_none(tree)
-    for n in calls:
-        if names.name(n) != "read_prices":
-            continue
-        end = next((k.value for k in n.keywords if k.arg == "end"), None)
-        if end is None:
-            return "read_prices 에 end= 가 없다 — 2026-09-14~ 애프터마켓 오염 구간까지 읽는다(docs/PIPELINE.md 2단계)."
-        if _end_may_be_none(end, cli_none):
-            return (f"read_prices 의 end={ast.unparse(end)} 가 None 일 수 있다 — None 이면 표 전체, "
-                    "2026-09-14~ 애프터마켓 오염 구간까지 읽는다(docs/PIPELINE.md 2단계). 날짜를 준다.")
+    if (contaminated := _open_ended_read(tree, names, calls)):
+        return contaminated
     entry = next((n.body for n in tree.body if _is_main_guard(n)), None)
     if entry is None:
         return "PIPELINE 을 선언했는데 __main__ 진입점이 없다 — 러너가 아니면 PIPELINE_LIBRARY 를 적는다."
@@ -943,24 +944,38 @@ def check_pipeline_ledgers() -> list[str]:
     return out
 
 
+def _git(*args: str) -> "subprocess.CompletedProcess[str]":
+    return subprocess.run(("git", *args), cwd=REPO, capture_output=True, text=True, timeout=30)
+
+
+def ledger_bases() -> list[str]:
+    """원장과 면제 목록을 비교할 기준: origin/main, 그리고 origin/develop 과 갈라진 지점.
+
+    작업 PR 은 develop 으로 간다. main 만 보면 develop 에만 있는 줄을 지워도 모른다. develop 은 갈라진 지점을 본다 —
+    아직 안 받은 develop 의 새 줄은 지운 것이 아니다. ``PIPELINE_BASE_REF`` 를 주면 그것만 본다.
+    """
+    if (ref := os.environ.get("PIPELINE_BASE_REF")):
+        return [ref]
+    fork = _git("merge-base", "HEAD", "origin/develop")
+    return ["origin/main", *([fork.stdout.strip()] if fork.returncode == 0 else [])]
+
+
 def check_pipeline_ledgers_append_only() -> list[str]:
-    """(k) 기준(기본 origin/main)의 원장은 지금 원장의 앞부분이어야 한다.
+    """(k) 기준(:func:`ledger_bases`)의 원장은 지금 원장의 앞부분이어야 한다.
 
     해시 체인은 끝 줄 잘라내기를 못 잡는다. fail 한 줄을 지우면 게이트가 열린다. CI 는 기준을 받아 두므로 기준이 없으면
-    실패다(``CI`` 환경변수). 로컬에서 기준이 없으면 볼 수 없으니 넘어간다. 기준은 ``PIPELINE_BASE_REF`` 로 바꾼다.
+    실패다(``CI`` 환경변수). 로컬에서 기준이 없으면 볼 수 없으니 넘어간다.
     """
-    import subprocess  # noqa: PLC0415 — 이 규칙에서만 쓴다
-
-    base = os.environ.get("PIPELINE_BASE_REF", "origin/main")
-
-    def _git(*args: str):
-        return subprocess.run(("git", *args), cwd=REPO, capture_output=True, text=True, timeout=30)
-
     try:
         if _git("rev-parse", "--git-dir").returncode != 0:
             return []
     except (OSError, subprocess.SubprocessError):
         return []
+    return list(dict.fromkeys(v for base in ledger_bases() for v in _cut_ledgers(base)))
+
+
+def _cut_ledgers(base: str) -> list[str]:
+    """``base`` 의 원장 가운데 지금 앞부분이 아닌 것."""
     if _git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
         if os.environ.get("CI"):
             return [f"[pipeline] 기준 {base} 가 없어 원장 잘라내기를 볼 수 없다 — CI 는 fetch-depth: 0 으로 받는다(.github/workflows/ci.yml)."]
@@ -1036,7 +1051,6 @@ def check_order_path_gated() -> list[str]:
 # 규칙이 아니다(§0) — 레포 설정을 상속하게 두고 어긋나면 여기서 막는다.
 def check_commit_identity() -> list[str]:
     """(i) 최근 커밋의 author/committer 이메일이 레포 설정과 같은가."""
-    import subprocess  # noqa: PLC0415 — 이 규칙에서만 쓴다
 
     def _git(*args: str) -> str:
         try:

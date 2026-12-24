@@ -47,7 +47,8 @@ judge 이름(:mod:`swing_it.news.judgments_db` — 모델·system·파라미터�
   (``SubmitUncertain``); a rerun resubmits that chunk only if no unrecorded batch of that size is listed,
   else ``--adopt-batch ID`` records it.
 - ``--max-submit N`` submits only N chunks per invocation and collects them (~100k requests-in-flight cap).
-- Resumable, no double spend: the chosen sample (keys, chunking, seed, args) is saved to the state file
+- One run at a time per judge cache (``JudgeBusy``); pairs another run has submitted or already judged are skipped.
+- Resumable, no double spend: the attempt is saved before each create, so an interrupt leaves a trace. The chosen sample (keys, chunking, seed, args) is saved to the state file
   before the first submit; each batch id is appended to ``<state>.batches.log`` as soon as the create call
   returns, then recorded in the state. A completed run blocks drawing a fresh sample unless ``--new-run``.
 - Key from ``ANTHROPIC_API_KEY`` only. 키는 어디에도 찍지 않는다.
@@ -57,12 +58,15 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
 import json
+import os
 import random
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -88,6 +92,11 @@ from swing_it.settings import JUDGE_BATCH_CHUNK, JUDGE_CREATE_HTTP, JUDGE_HTTP, 
 if TYPE_CHECKING:
     from swing_it.news.judgments_db import JudgeSpec
     from swing_it.schemas import BatchRequest, BatchStateEntry, CostEstimate, JudgeRequestParams, UncertainSubmit
+
+try:
+    import fcntl
+except ImportError:                             # Windows — 잠금 없이 돈다(BatchJudge.exclusive)
+    fcntl = None  # type: ignore[assignment]
 
 API = "https://api.anthropic.com"
 REPO = Path(__file__).resolve().parents[3]
@@ -122,6 +131,10 @@ class SubmitUncertain(RuntimeError):
     """A batch create may or may not have happened (5xx / transport error): never retried."""
 
 
+class JudgeBusy(RuntimeError):
+    """다른 프로세스가 같은 판정 캐시로 돌고 있다 — 같이 돌면 같은 청크를 두 번 제출한다."""
+
+
 #: How far before a failed create a listed batch may claim to be created (clock skew).
 UNCERTAIN_SKEW = dt.timedelta(minutes=10)
 
@@ -152,9 +165,11 @@ def counts_as_attempt(row: dict) -> bool:
         row: ``errors.jsonl`` 한 행(``reason``·``detail``).
 
     Returns:
-        ``errored`` 가 아니면(스키마·missing_result) 항상 True. ``errored`` 는 오류 유형이
+        ``expired``·``canceled`` 는 모델에 묻지 못했으니 False. 스키마·missing_result 는 항상 True. ``errored`` 는 오류 유형이
         :data:`NON_ATTEMPT_ERROR_TYPES`(계정 거절)가 아닐 때만 True.
     """
+    if row.get("reason") in ("expired", "canceled"):
+        return False  # the batch ended before the model was asked
     if row.get("reason") != "errored":
         return True  # schema / missing_result: the model did answer (or the batch did)
     detail = row.get("detail")
@@ -584,6 +599,25 @@ def append_jsonl(path: Path, rows: Sequence[dict]) -> None:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def _one_at_a_time(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """메서드를 :meth:`BatchJudge.exclusive` 안에서 돌린다. ``dry_run`` 은 아무것도 쓰지 않으니 잠그지 않는다.
+
+    Args:
+        fn: :class:`BatchJudge` 의 메서드.
+
+    Returns:
+        잠금을 쥐고 도는 같은 메서드.
+    """
+    @functools.wraps(fn)
+    def locked(self: BatchJudge, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("dry_run"):
+            return fn(self, *args, **kwargs)
+        with self.exclusive():
+            return fn(self, *args, **kwargs)
+
+    return locked
+
+
 class BatchJudge:
     """표본을 뽑아 Message Batches 로 제출·폴링·수집하는 재개 가능한 판정기.
 
@@ -666,6 +700,56 @@ class BatchJudge:
         self.ledger = ledger
         self.sleep = sleep
         self.log = log
+        self._locked = False
+
+    @contextmanager
+    def exclusive(self) -> Iterator[None]:
+        """이 판정 캐시를 쓰는 실행을 한 번에 하나로 묶는다(``flock`` — 프로세스가 죽으면 커널이 푼다).
+
+        상태 파일은 읽고-고쳐-쓰기라 둘이 같이 돌면 같은 청크를 두 번 제출하고 배치 id 를 잃는다. 안에서 다시 불러도 된다.
+        ``fcntl`` 이 없는 플랫폼(Windows)에서는 잠그지 않는다.
+
+        Raises:
+            JudgeBusy: 다른 실행이 잠금을 쥐고 있을 때(기다리지 않는다).
+        """
+        if self._locked or fcntl is None:
+            yield
+            return
+        self.cache.parent.mkdir(parents=True, exist_ok=True)
+        path = self.cache.with_name(self.cache.name + ".lock")
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise JudgeBusy(f"another process is judging with {self.cache} ({path} is locked)") from exc
+            self._locked = True
+            yield
+        finally:
+            self._locked = False
+            os.close(fd)                        # 닫으면 잠금도 풀린다
+
+    def _read_jsonl(self, path: Path) -> Iterator[dict]:
+        """작업 파일의 행들. 쓰다 죽어 잘린 줄은 파일·줄 번호를 알리고 건너뛴다(판정의 정본은 DB 원장이다).
+
+        Args:
+            path: JSONL 파일. 없으면 아무 행도 없다.
+
+        Yields:
+            읽을 수 있는 행.
+        """
+        if not path.exists():
+            return
+        with path.open(encoding="utf-8") as fh:
+            for n, line in enumerate(fh, 1):
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    self.log(f"WARNING {path}:{n}: unreadable line skipped")
+                    continue
+                yield row
 
     # --- local files ----------------------------------------------------------
 
@@ -697,11 +781,8 @@ class BatchJudge:
             쌍 키 → 캐시 행 목록. 파일이 없으면 빈 dict.
         """
         out: dict[str, list[dict]] = {}
-        if self.cache.exists():
-            for line in self.cache.open():
-                if line.strip():
-                    row = json.loads(line)
-                    out.setdefault(row["key"], []).append(row)
+        for row in self._read_jsonl(self.cache):
+            out.setdefault(row["key"], []).append(row)
         return out
 
     def is_cached(self, pair: dict, rows: dict[str, list[dict]]) -> bool:
@@ -755,8 +836,8 @@ class BatchJudge:
             return Counter()
         seen = {
             (r["key"], r.get("batch_id"))
-            for line in self.errors.open()
-            if line.strip() and counts_as_attempt(r := json.loads(line))
+            for r in self._read_jsonl(self.errors)
+            if counts_as_attempt(r)
         }
         return Counter(key for key, _ in seen)
 
@@ -874,13 +955,19 @@ class BatchJudge:
         attempted_at = dt.datetime.now(dt.UTC).isoformat()
         custom_ids = {r["custom_id"]: keys[r["custom_id"]] for r in requests}
         hashes = {r["custom_id"]: request_input_hash(r) for r in requests}
+        headers = self._headers()  # 키가 없으면 여기서 멈춘다 — 시도로 적지 않는다
+        # POST 전에 적는다: 응답을 받기 전에 죽으면(Ctrl-C·OOM) 배치가 생겼는지 모른다. 거절이면 지운다.
+        self._set_uncertain(chunk, {
+            "chunk": chunk, "requests": len(custom_ids), "attempted_at": attempted_at,
+            "error": "no recorded response (interrupted?)", "custom_ids": custom_ids, "input_hashes": hashes,
+        })
         delay = CREATE_429_DELAY
         for attempt in range(CREATE_429_RETRIES + 1):
             try:
                 resp = self.client.request(
                     "POST",
                     f"{API}/v1/messages/batches",
-                    headers=self._headers(),
+                    headers=headers,
                     timeout=JUDGE_CREATE_HTTP.timeout_s,
                     json={"requests": requests},
                 )
@@ -897,7 +984,9 @@ class BatchJudge:
             self.log(f"HTTP 429 creating chunk {chunk} -- retry in {wait:.0f}s")
             self.sleep(wait)
             delay = min(delay * 2, CREATE_429_MAX_DELAY)
-        resp.raise_for_status()  # other 4xx: rejected, nothing was created
+        if resp.status_code >= 400:
+            self._set_uncertain(chunk, None)  # rejected: nothing was created
+        resp.raise_for_status()
         batch = resp.json()
         self._record_batch(batch["id"], chunk, custom_ids, hashes)
         return batch["id"]
@@ -930,13 +1019,37 @@ class BatchJudge:
                 "processed": False,
             }
         )
+        self._save_state(self._without_uncertain(state, chunk))
+        self.log(f"submitted batch {batch_id} chunk {chunk} ({len(custom_ids)} requests)")
+
+    @staticmethod
+    def _without_uncertain(state: dict, chunk: int) -> dict:
+        """상태에서 그 청크의 불확실 기록을 뺀다(남은 것이 없으면 칸도 지운다).
+
+        Args:
+            state: 상태(제자리로 바뀐다).
+            chunk: 청크 번호.
+
+        Returns:
+            같은 ``state``.
+        """
         pending = [u for u in state.get("uncertain_submits", []) if u["chunk"] != chunk]
+        state.pop("uncertain_submits", None)
         if pending:
             state["uncertain_submits"] = pending
-        else:
-            state.pop("uncertain_submits", None)
+        return state
+
+    def _set_uncertain(self, chunk: int, entry: UncertainSubmit | None) -> None:
+        """그 청크의 불확실 기록을 ``entry`` 로 바꿔 저장한다.
+
+        Args:
+            chunk: 청크 번호.
+            entry: 새 기록. ``None`` 이면 지우기만 한다.
+        """
+        state = self._without_uncertain(self._load_state(), chunk)
+        if entry is not None:
+            state.setdefault("uncertain_submits", []).append(entry)
         self._save_state(state)
-        self.log(f"submitted batch {batch_id} chunk {chunk} ({len(custom_ids)} requests)")
 
     def _uncertain(
         self,
@@ -973,11 +1086,7 @@ class BatchJudge:
                 **{k: v for k, v in entry.items() if k not in ("custom_ids", "input_hashes")},
             },
         )
-        state = self._load_state()
-        state["uncertain_submits"] = [
-            u for u in state.get("uncertain_submits", []) if u["chunk"] != chunk
-        ] + [entry]
-        self._save_state(state)
+        self._set_uncertain(chunk, entry)
         candidates = self._candidates(entry)
         raise SubmitUncertain(self._uncertain_message(entry, candidates))
 
@@ -996,7 +1105,7 @@ class BatchJudge:
         except (httpx.HTTPError, ValueError) as exc:
             self.log(f"listing batches failed: {exc}")
             return None
-        known = {b["id"] for b in self._load_state().get("batches", [])}
+        known = {b["id"] for b in self._load_state().get("batches", [])} | self._batch_ids_elsewhere()
         out = []
         for b in listed.get("data") or []:
             total = sum((b.get("request_counts") or {}).values())
@@ -1067,6 +1176,7 @@ class BatchJudge:
             raise SubmitUncertain(self._uncertain_message(entry, candidates))
         self.log(f"chunk {chunk}: no batch from the failed create is listed -- resubmitting")
 
+    @_one_at_a_time
     def adopt_batch(self, batch_id: str) -> None:
         """Record an existing batch for the uncertain create it belongs to (matched by size and creation time).
 
@@ -1082,6 +1192,8 @@ class BatchJudge:
         state = self._load_state()
         if batch_id in {b["id"] for b in state.get("batches", [])}:
             raise ValueError(f"{batch_id} is already recorded")
+        if batch_id in self._batch_ids_elsewhere():
+            raise ValueError(f"{batch_id} belongs to another run in {self.state.parent}")
         matches = [u for u in state.get("uncertain_submits", []) if u["requests"] == total and not self._predates(batch, u)]
         if len(matches) != 1:
             raise ValueError(
@@ -1280,6 +1392,7 @@ class BatchJudge:
                 "-- rerun with the run's own --model/--system-addendum flags"
             )
 
+    @_one_at_a_time
     def collect_pending(self) -> dict:
         """Collect every batch not processed yet; submit nothing.
 
@@ -1309,6 +1422,7 @@ class BatchJudge:
             summary["failed"] += bad
         return summary
 
+    @_one_at_a_time
     def run(
         self,
         pairs: list[dict],
@@ -1372,12 +1486,15 @@ class BatchJudge:
 
         cached = self.cached_rows()
         failures = self.failure_counts()
+        in_flight = self._keys_in_flight_elsewhere()
         unique = {p["key"]: p for p in pairs}
-        todo = [
-            p
-            for k, p in unique.items()
-            if failures[k] < MAX_ATTEMPTS and not self.is_cached(p, cached)
-        ]
+        unjudged = {k: p for k, p in unique.items() if not self.is_cached(p, cached)}
+        todo = [p for k, p in unjudged.items() if failures[k] < MAX_ATTEMPTS and k not in in_flight]
+        summary["given_up"] = sum(failures[k] >= MAX_ATTEMPTS for k in unjudged)
+        summary["in_flight_elsewhere"] = sum(k in in_flight for k in unjudged)
+        if summary["given_up"] or summary["in_flight_elsewhere"]:
+            self.log(f"skipping {summary['given_up']} pair(s) that failed {MAX_ATTEMPTS} times and "
+                     f"{summary['in_flight_elsewhere']} already submitted by another run")
         # Pre-LLM filter (off by default -- the pair builder already filtered): drop pairs
         # that can never be an event before they cost anything. `related_n` comes from the
         # pairs file; without it the fan-out/index rules are inert (None = unknown).
@@ -1402,7 +1519,7 @@ class BatchJudge:
         summary.update(
             {
                 "pairs": len(unique),
-                "cached": len(unique) - len(todo),
+                "cached": len(unique) - len(unjudged),
                 "eligible": len(todo),
                 "sample": len(requests),
                 "estimate": est,
@@ -1444,6 +1561,33 @@ class BatchJudge:
         self._save_state({"run": run, "batches": [], "history": history})
         return self._finish(run, unique, summary, max_submit=max_submit)
 
+    def _other_states(self) -> list[dict]:
+        """같은 폴더에 있는 다른 런의 상태들.
+
+        Returns:
+            상태 dict 목록.
+        """
+        return [json.loads(p.read_text(encoding="utf-8"))
+                for p in sorted(self.state.parent.glob("*.state.json")) if p != self.state]
+
+    def _batch_ids_elsewhere(self) -> set[str]:
+        """다른 런이 기록한 배치 id(끝난 런의 ``history`` 포함) — 이 런의 불확실한 생성일 수 없다.
+
+        Returns:
+            배치 id 집합.
+        """
+        return {b["id"] for state in self._other_states()
+                for part in (state, *state.get("history", [])) for b in part.get("batches", [])}
+
+    def _keys_in_flight_elsewhere(self) -> set[str]:
+        """다른 런이 제출하고 아직 수집하지 않은 쌍 키 — 다시 제출하면 같은 판정을 두 번 산다.
+
+        Returns:
+            쌍 키 집합.
+        """
+        return {key for state in self._other_states() for b in state.get("batches", [])
+                if not b.get("processed") for key in b["custom_ids"].values()}
+
     def _finish(
         self,
         run: dict,
@@ -1473,6 +1617,10 @@ class BatchJudge:
         """
         self._check_ledger_judge(run)
         submitted = {b["chunk"] for b in self._load_state()["batches"]}
+        cached = self.cached_rows()
+        judged: set[int] = set()  # 다른 런이 그 사이 다 판정한 청크 — 보낼 것이 없다
+        in_flight = self._keys_in_flight_elsewhere()
+        held = 0  # 다른 런이 제출해 둔 쌍이 든 청크 — 그 런을 수집할 때까지 미룬다
         remaining: list[tuple[int, list[str], list[BatchRequest]]] = []
         for i, chunk_keys in enumerate(run["chunks"]):
             if i in submitted:
@@ -1485,8 +1633,16 @@ class BatchJudge:
             # a resume sends exactly what the stored run chose (addendum, caching), not today's CLI flags
             addendum = run.get("system_addendum", self.addendum)
             cache_system = run.get("cache_system", self.cache_system)
-            reqs = [build_request(by_key[k], run["model"], addendum, cache_system) for k in chunk_keys]
-            remaining.append((i, chunk_keys, reqs))
+            left_keys = [k for k in chunk_keys
+                         if not any(cache_row_valid(r, by_key[k], run["model"], addendum) for r in cached.get(k, []))]
+            if not left_keys:
+                judged.add(i)
+                continue
+            if not in_flight.isdisjoint(left_keys):
+                held += 1
+                continue
+            reqs = [build_request(by_key[k], run["model"], addendum, cache_system) for k in left_keys]
+            remaining.append((i, left_keys, reqs))
         if remaining:
             est = self._estimate([r for *_, reqs in remaining for r in reqs])
             self.log(
@@ -1500,9 +1656,14 @@ class BatchJudge:
                 raise BudgetExceeded(
                     f"remaining estimate ${est['usd']:.2f} > budget ${self.budget_usd:.2f}"
                 )
+        if held:
+            self.log(f"{held} chunk(s) wait for pairs another run has submitted -- collect that run, then rerun")
         wave = remaining if max_submit is None else remaining[:max_submit]
         if len(wave) < len(remaining):
             self.log(f"submitting {len(wave)} of {len(remaining)} remaining chunk(s) this wave")
+        if self.ledger is not None and wave:
+            # 원장에 못 적을 쌍이면 돈을 쓰기 전에 멈춘다 — 배치가 끝난 뒤에 알면 그 배치는 영영 못 적는다.
+            self.ledger.preflight([k for _, chunk_keys, _ in wave for k in chunk_keys])
         for i, chunk_keys, reqs in wave:
             self._resolve_uncertain(i)
             self.submit(reqs, {custom_id_of(k): k for k in chunk_keys}, i)
@@ -1514,7 +1675,7 @@ class BatchJudge:
             summary["succeeded"] += ok
             summary["failed"] += bad
         state = self._load_state()
-        done = {b["chunk"] for b in state["batches"]}
+        done = {b["chunk"] for b in state["batches"]} | judged
         left = [i for i in range(len(run["chunks"])) if i not in done]
         summary["chunks_left"] = len(left)
         if left:

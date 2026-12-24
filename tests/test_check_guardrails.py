@@ -219,8 +219,23 @@ def test_rule_k_ignores_files_that_touch_no_data(lint, tmp_path, monkeypatch):
 
 def test_rule_k_accepts_a_library_declaration_outside_the_runner_folders(lint, tmp_path, monkeypatch):
     src = ('PIPELINE_LIBRARY = "신호 로더"\nfrom swing_it.storage import read_prices\n\n'
-           "def load(con):\n    return read_prices(con)\n")
+           "def load(con, end):\n    return read_prices(con, end=end)\n")
     assert _rule_k(lint, tmp_path, monkeypatch, src, where="research/signals") == []
+
+
+def test_rule_k_library_cannot_read_the_contaminated_range(lint, tmp_path, monkeypatch):
+    """라이브러리가 end= 없이 읽으면 그걸 부르는 러너가 애프터마켓 오염 구간을 읽는다."""
+    src = ('PIPELINE_LIBRARY = "신호 로더"\nfrom swing_it.storage import read_prices\n\n'
+           "def load(con):\n    return read_prices(con)\n")
+    out = _rule_k(lint, tmp_path, monkeypatch, src, where="research/signals")
+    assert len(out) == 1 and "end=" in out[0], out
+
+
+@pytest.mark.parametrize("reader", ["read_shares_outstanding", "read_seam_sources", "read_periodic_filings"])
+def test_rule_k_counts_every_storage_reader_as_data(lint, tmp_path, monkeypatch, reader):
+    src = f"from swing_it.storage import {reader}\n\ndef f(con):\n    return {reader}(con)\n"
+    out = _rule_k(lint, tmp_path, monkeypatch, src, where="scripts")
+    assert len(out) == 1 and "선언이 없다" in out[0], out
 
 
 def test_rule_k_checks_a_declaration_even_when_no_data_call_is_visible(lint, tmp_path, monkeypatch):
@@ -386,9 +401,16 @@ def test_rule_k_skips_init_and_grandfathered_files_only(lint, tmp_path, monkeypa
         "[pipeline] scripts/new_tool.py"]
 
 
-def test_grandfather_lists_never_grow(lint):
+def _merge_bases() -> list[str]:
+    spec = importlib.util.spec_from_file_location("cg_bases", REPO / "scripts" / "check_guardrails.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.ledger_bases()
+
+
+@pytest.mark.parametrize("base", _merge_bases())
+def test_grandfather_lists_never_grow(lint, base):
     """면제 목록은 기준 브랜치 목록의 부분집합이다 — 줄어들 수는 있어도 늘어날 수 없다. 사본을 두지 않고 기준의 린트를 읽는다."""
-    base = os.environ.get("PIPELINE_BASE_REF", "origin/main")
     shown = subprocess.run(("git", "show", f"{base}:scripts/check_guardrails.py"), cwd=REPO, capture_output=True, text=True, timeout=30)
     if shown.returncode != 0:
         if os.environ.get("CI"):
@@ -526,6 +548,27 @@ def test_rewritten_then_appended_ledger_is_caught(lint, tmp_path, monkeypatch):
     assert len(lint.check_pipeline_ledgers_append_only()) == 1
 
 
+def test_a_line_only_on_develop_is_protected(lint, tmp_path, monkeypatch):
+    """작업 PR 은 develop 으로 간다 — main 에 아직 없는 줄을 지워도 잡는다. 아직 안 받은 develop 의 새 줄은 지운 게 아니다."""
+    gate, path = _base_repo(lint, tmp_path, monkeypatch)
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), "-c", "core.hooksPath=/dev/null", *args], check=True,
+                              capture_output=True, text=True,
+                              env={**os.environ, "HOME": str(tmp_path), "GIT_AUTHOR_NAME": "t", "GIT_COMMITTER_NAME": "t",
+                                   "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_EMAIL": "t@example.com"})
+
+    on_main = path.read_text(encoding="utf-8")
+    gate.record_stage("toy", 2, "fail", reason="develop 에만", root=tmp_path)
+    git("commit", "-qam", "develop")
+    git("update-ref", "refs/remotes/origin/develop", "HEAD")
+    assert lint.check_pipeline_ledgers_append_only() == []
+    path.write_text(on_main, encoding="utf-8")
+    assert len(lint.check_pipeline_ledgers_append_only()) == 1
+    git("checkout", "-qf", "HEAD~1")
+    assert lint.check_pipeline_ledgers_append_only() == [], "develop 보다 뒤처진 브랜치는 위반이 아니다"
+
+
 def test_missing_base_fails_in_ci_but_not_locally(lint, tmp_path, monkeypatch):
     _base_repo(lint, tmp_path, monkeypatch)
     monkeypatch.setenv("PIPELINE_BASE_REF", "refs/remotes/origin/nope")
@@ -653,11 +696,10 @@ def sweep(a, b):
 '''
 
 
-def _run_rule_e(lint, tmp_path, monkeypatch, source: str) -> list[str]:
-    gate = tmp_path / "fake_gate.py"
-    gate.write_text(source, encoding="utf-8")
-    monkeypatch.setattr(lint, "REPO", tmp_path)
-    monkeypatch.setattr(lint, "EXPERIMENTS", tmp_path)
+def _run_rule_e(lint, tmp_path, monkeypatch, source: str, where="research/experiments") -> list[str]:
+    _tree(lint, tmp_path, monkeypatch)
+    (tmp_path / where).mkdir(parents=True, exist_ok=True)
+    (tmp_path / where / "fake_gate.py").write_text(source, encoding="utf-8")
     return lint.check_gates_record_trials()
 
 
@@ -682,6 +724,15 @@ def test_rule_e_catches_multiline_call(lint, tmp_path, monkeypatch):
 def test_rule_e_accepts_multiline_call_with_config(lint, tmp_path, monkeypatch):
     """config= 를 제대로 넘긴 여러 줄 호출은 통과 — 거짓 양성이 없어야 규칙이 살아남는다."""
     assert _run_rule_e(lint, tmp_path, monkeypatch, _MULTILINE_CALL_WITH_CONFIG) == []
+
+
+@pytest.mark.parametrize("src,where", [
+    ("from prop_gate import prop_gate\nprop_gate(1, 2, 3, config=None)\n", "research/experiments"),
+    ("from prop_gate import prop_gate as pg\npg(1, 2, 3)\n", "research/experiments"),
+    ("from prop_gate import prop_gate\nprop_gate(1, 2, 3)\n", "research/signals"),
+], ids=["literal None", "import alias", "outside experiments"])
+def test_rule_e_catches_the_easy_ways_around_it(lint, tmp_path, monkeypatch, src, where):
+    assert len(_run_rule_e(lint, tmp_path, monkeypatch, src, where)) == 1
 
 
 def test_rule_e_ignores_the_harness_definition(lint, tmp_path, monkeypatch):
@@ -905,6 +956,15 @@ def test_rule_f_accepts_a_gate_on_the_shared_harness(lint, tmp_path, monkeypatch
     src = ("from prop_gate import prop_gate\n\n"
            "def run(a, b):\n    return prop_gate(\n        a, b, 0.04, label=\"x\", config={}, log_dir=\"d\")\n")
     assert _run_rule_f(lint, tmp_path, monkeypatch, {"good_gate.py": src}) == []
+
+
+def test_rule_f_needs_a_call_not_a_mention_and_looks_in_subfolders(lint, tmp_path, monkeypatch):
+    mention = '"""prop_gate() 를 안 쓰는 이유."""\n' + _HOMEBREW_BATTERY
+    assert len(_run_rule_f(lint, tmp_path, monkeypatch, {"mention_gate.py": mention})) == 1
+    (lint.EXPERIMENTS / "sub").mkdir()
+    (lint.EXPERIMENTS / "sub" / "deep_gate.py").write_text(_HOMEBREW_BATTERY, encoding="utf-8")
+    assert len(lint.check_gates_use_shared_harness()) == 2
+    assert len(lint.check_gates_have_verdict()) == 2
 
 
 def test_rule_f_scope_is_gate_files_minus_the_exempt(lint, tmp_path, monkeypatch):

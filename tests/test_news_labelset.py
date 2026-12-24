@@ -319,3 +319,37 @@ def test_teacher_batch_retries_error_rows_with_a_cached_system(lab, monkeypatch)
     assert params["system"][0]["cache_control"] == CACHED and RUBRIC in params["system"][0]["text"]
     labelled = {r["key"]: r for r in _out_rows(lab.tmp / "teacher.jsonl") if "teacher" in r}
     assert set(labelled) == set(lab.keys) and labelled[k1]["teacher"]["rationale"] == "r"
+
+
+def test_eval_refuses_answers_to_another_prompt(lab, monkeypatch, capsys) -> None:
+    """프롬프트 파일을 고치고 같은 변형 이름으로 다시 돌리면, 옛 답의 점수가 새 프롬프트 점수로 적혔다."""
+    monkeypatch.setattr(labelset, "PROMPTS", lab.tmp)
+    (lab.tmp / "r9.txt").write_text("보충 하나", encoding="utf-8")
+    api = _use(monkeypatch, FakeBatches())
+    labelset.main(["eval", "--variant", "r9"])
+    labelset.main(["eval", "--variant", "r9"])
+    summary = lab.tmp / "runs" / "summary.jsonl"
+    assert len(_out_rows(summary)) == 2
+    (lab.tmp / "r9.txt").write_text("보충 둘", encoding="utf-8")
+    with pytest.raises(SystemExit, match="다른 프롬프트"):
+        labelset.main(["eval", "--variant", "r9"])
+    assert api.posts == 1 and len(_out_rows(summary)) == 2
+
+
+def test_eval_refuses_an_uncollected_batch_of_another_prompt(lab, monkeypatch) -> None:
+    monkeypatch.setattr(labelset, "PROMPTS", lab.tmp)
+    (lab.tmp / "r9.txt").write_text("보충 하나", encoding="utf-8")
+    api = _use(monkeypatch, FakeBatches())
+    real = labelset._submit_batches
+
+    def submit_then_die(bj, todo):
+        real(bj, todo)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(labelset, "_submit_batches", submit_then_die)
+    with pytest.raises(KeyboardInterrupt):
+        labelset.main(["eval", "--variant", "r9"])
+    (lab.tmp / "r9.txt").write_text("보충 둘", encoding="utf-8")
+    with pytest.raises(SystemExit, match="다른 프롬프트"):
+        labelset.main(["eval", "--variant", "r9"])
+    assert api.posts == 1

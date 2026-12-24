@@ -162,7 +162,7 @@ news.labelset ──► news.prompt
 | `ANTHROPIC_API_KEY` | `news/judge.py:995`, `news/labelset.py:59` | Anthropic `x-api-key` | 없으면 멈춘다. 다른 레포의 `.env` 는 읽지 않는다 |
 | `SWING_DART_DBS` | `features/catalysts.py:44` | DART SQLite 경로들(`os.pathsep` 구분) | `~/git/scalp-it/data/*.db` |
 | `OMP_NUM_THREADS` | `book/pool.py:13` | 포크 풀 전에 미설정이면 경고 | — |
-| `PIPELINE_BASE_REF` | `scripts/check_guardrails.py:844` | 원장 덧붙이기 검사 기준 | `origin/main` |
+| `PIPELINE_BASE_REF` | `scripts/check_guardrails.py:844` | 원장 덧붙이기 검사 기준 | `origin/main` + `origin/develop` 와 갈라진 지점 |
 | `CI` | `scripts/check_guardrails.py:855` | 기준 ref 가 없을 때 CI 에서는 오류로 | — |
 | `SWING_IT_B_CACHE` 외 | `tests/real_db/test_b_json_reproduction.py` | 실 DB 재현 시험(옵트인) | 없으면 건너뜀 |
 
