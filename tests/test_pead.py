@@ -171,6 +171,19 @@ def test_recommend_holdings_keeps_a_name_with_one_missing_day():
     assert got["cap_rank"].tolist() == book["cap_rank"].tolist()
 
 
+def test_recommend_holdings_drops_names_below_the_adv_floor():
+    from swing_it.features.fundamentals import earnings_yoy_panel
+    from swing_it.strategies.pead import recommend_holdings
+    prices, earnings, dates = _synthetic(n_codes=60)
+    panel = earnings_yoy_panel(earnings, dates)
+    shares = pd.DataFrame({"code": sorted(prices["code"].unique()), "date": dates[0],
+                           "shares_outstanding": [(i + 1) * 1000 for i in range(60)]})
+    kw = dict(top_n=5, adv_floor=50000, cap_rank=(10, 40), asof=dates[200])
+    top = recommend_holdings(prices, panel, shares, **kw)["code"].iloc[0]
+    thin = prices.assign(trade_value=prices["trade_value"].where(prices["code"] != top, 100))
+    assert top not in set(recommend_holdings(thin, panel, shares, **kw)["code"])
+
+
 def test_staggered_cap_tier_restricts_universe():
     from swing_it.features.fundamentals import earnings_yoy_panel
     prices, earnings, dates = _synthetic(n_codes=60)

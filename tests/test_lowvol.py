@@ -116,3 +116,20 @@ def test_select_portfolio_vol_is_the_backtest_signal():
     want = vp[vp["date"] == days[-1]].set_index("code")["vol"] * np.sqrt(252)
     assert "000000" in set(book["code"])
     np.testing.assert_allclose(book["vol_ann"], want.reindex(book["code"]).round(4))
+
+
+def test_select_portfolio_drops_names_below_the_adv_floor():
+    prices, _ = _synthetic(n_codes=40)
+    kw = dict(vol_window=40, adv_floor=50000, n_deciles=10, min_names=10)
+    top = select_lowvol_portfolio(prices, **kw)["code"].iloc[0]
+    thin = prices.assign(trade_value=prices["trade_value"].where(prices["code"] != top, 100))
+    assert top not in set(select_lowvol_portfolio(thin, **kw)["code"])
+
+
+def test_select_portfolio_asof_equals_the_book_of_that_day():
+    """과거 asof 의 책 = 그날까지의 가격만 준 책. asof 를 무시하면 오늘 책이 나온다."""
+    prices, dates = _synthetic(n_codes=40)
+    kw = dict(vol_window=40, adv_floor=0, n_deciles=10, min_names=10)
+    book = select_lowvol_portfolio(prices, asof=dates[200], **kw)
+    assert book.equals(select_lowvol_portfolio(prices[prices["date"] <= dates[200]], **kw))
+    assert not book.equals(select_lowvol_portfolio(prices, **kw))
