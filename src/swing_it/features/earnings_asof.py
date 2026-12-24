@@ -98,6 +98,7 @@ def yoy_strict_wide(ea: pd.DataFrame, per: pd.DataFrame, codes: Iterable[Any], d
         periodic_required_from: 이 분기부터 ``end`` 까지 정기보고서가 없으면 뺀다.
         knowledge_next_day: 정정본을 알게 된 다음 거래일부터 쓴다. 거짓은 당일 사용(재현 전용).
         max_age_days: 값을 쓸 수 있게 된 날부터 이 달력일이 지난 칸은 NaN. ``None`` 은 제한 없음.
+            패널 첫날 전에 알려진 값의 나이는 패널 첫날부터 센다 — 그런 값은 실제보다 젊게 나온다.
 
     Returns:
         ``(패널, 보고)``. 그날 알 수 없는 칸은 NaN 이다. 보고의 ``dropped_2019Q1plus_no_periodic_le_end`` 는 재현 대조 때문에 이름을 유지했다 —

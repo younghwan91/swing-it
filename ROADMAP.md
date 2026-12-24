@@ -79,6 +79,8 @@
 | R1 | `src/swing_it/strategies/pead.py` `market_cap_panel`·`main` | `sw-pead` 가 주식수를 기준일로만 고르고 `knowledge_date` 를 안 본다 — 늦게 접수된 주식수가 먼저 쓰인다(M8 은 기준일 쪽만 닫았다). `storage.market_cap_asof*` 는 본다 | `read_shares_outstanding(knowledge_date=True)` + 같은 고르기 규칙을 스위치로 → 나란히 |
 | R2 | `src/swing_it/features/fundamentals.py` `blend_rank` | 한쪽 순위가 없으면 그 몫이 0 으로 들어가 꼴찌보다 낮게 친다(가중치를 다시 나누지 않는다) | 가중치 재정규화 스위치 → 나란히 |
 | R3 | `research/signals/contrarian_retail.py` `_sim_core` | numba 판은 급등주 10종목 미만인 날을, 파이썬 판 `simulate_momentum_long` 은 5종목 미만인 날을 건너뛴다 — 얇은 날의 트레이드가 numba 판에서 빠진다 | 문턱 하나로 → 나란히 |
+| R4 | `src/swing_it/price_adjust.py` `_thin_before` | 거래정지(거래량 0)가 20행 넘게 이어지면 재개일의 감자·병합 점프가 `transfer_listing`(배수 1)으로 분류되고 진단에도 안 나온다. 2026-12-24 `daily_bars_adjusted` 에 정지 뒤 ±30% 밖 점프가 174건 남아 있다: 등락률과 맞는 진짜 움직임 13, 등락률이 없어 못 가른 것 161(대부분 정리매매로 보이는 하락), 가짜로 확인된 것 0 | 161건을 기업행동 공시와 대조 → 필요하면 거래량 0 인 날을 평균에서 빼고 표 재구축 |
+| R5 | `src/swing_it/price_adjust.py` 심판 | 이음매 날의 가격 한 칸이 비거나 0 이면 앞뒤 전이를 못 재 이음매를 놓친다. ±30% 안의 미반영 기업행동(예: 20% 무상증자)은 등락률이 0 이어도 표시하지 않는다 | 진단 종류를 먼저 더해 건수를 센 뒤 결정 |
 
 M1([#20](https://github.com/younghwan91/swing-it/issues/20))도 `research/experiments/inst_flow_accel_gate.py` 의 숫자를 바꿀 수 있어 같은 규칙으로 재실행을 사전등록한다.
 

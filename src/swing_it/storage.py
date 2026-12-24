@@ -15,6 +15,7 @@ sqlite file exactly as before.
 from __future__ import annotations
 
 import os
+import contextlib
 import re
 import sqlite3
 from pathlib import Path
@@ -323,6 +324,7 @@ _SQLITE_ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "earnings": [("knowledge_date", "TEXT")],
     "daily_bars": [("source", "TEXT NOT NULL DEFAULT 'kiwoom'")],
     "daily_bars_adjusted": [("source", "TEXT NOT NULL DEFAULT 'kiwoom'")],
+    "supply_demand": [("source", "TEXT NOT NULL DEFAULT 'kiwoom'")],
 }
 
 
@@ -404,7 +406,7 @@ def _upsert(
         Number of records written (0 when ``records`` is empty).
 
     Raises:
-        Exception: Any Postgres driver error is re-raised after ``con.rollback()``.
+        Exception: Any driver error is re-raised after ``con.rollback()``.
     """
     if n is None:
         rows = records if isinstance(records, list) else list(records)
@@ -426,17 +428,24 @@ def _upsert(
             f"ON CONFLICT ({','.join(pk_cols)}) DO UPDATE SET {set_clause}"
         )
         template = "(" + ",".join(["%s"] * len(cols)) + ")"
-        try:
+
+        def write() -> None:
             with con.cursor() as cur:
-                psycopg2.extras.execute_values(
-                    cur, sql, records, template=template, page_size=1000)
-        except Exception:
-            con.rollback()
-            raise
+                psycopg2.extras.execute_values(cur, sql, records, template=template, page_size=1000)
     else:
         placeholders = ",".join(["?"] * len(cols))
         sql = f"INSERT OR REPLACE INTO {table}({','.join(cols)}) VALUES({placeholders})"
-        con.executemany(sql, records)
+
+        def write() -> None:
+            con.executemany(sql, records)
+    try:
+        write()
+    except Exception:
+        # 되돌리지 않으면 앞부분 행이 열린 트랜잭션에 남아 부른 쪽의 다음 commit 에 실린다.
+        # 연결이 끊긴 뒤의 rollback 은 그 자체로 실패한다 — 원래 오류를 가리지 않게 삼킨다.
+        with contextlib.suppress(Exception):
+            con.rollback()
+        raise
     con.commit()
     return n
 
@@ -794,13 +803,7 @@ def read_supply_demand(con: Any, *, cols: "tuple[str, ...] | None" = None,
         )
 
     ph = "%s" if _is_pg(con) else "?"
-    where, params = [], []
-    if start is not None:
-        where.append(f"date >= {ph}")
-        params.append(start)
-    if end is not None:
-        where.append(f"date <= {ph}")
-        params.append(end)
+    where, params = _date_where(con, "date", start, end)
     if sources is not None:
         where.append(f"source IN ({', '.join([ph] * len(sources))})")
         params.extend(sources)
@@ -818,7 +821,7 @@ def _assert_supply_has_delisted(con: Any, df: pd.DataFrame, *, start: str | None
 
     Args:
         con: 열린 연결.
-        df: 조회 결과. ``code`` 열이 없으면 검사하지 않는다.
+        df: 조회 결과. 폐지 종목이 있는 구간에서 ``code`` 열이 없으면 오류다.
         start: 조회 시작일(포함) 또는 ``None``.
         end: 조회 종료일(포함) 또는 ``None``.
 
@@ -833,7 +836,8 @@ def _assert_supply_has_delisted(con: Any, df: pd.DataFrame, *, start: str | None
     if not expected:
         return  # 그 구간에 폐지 종목 수급이 아예 없다 — 요구할 수 없다.
     if "code" not in getattr(df, "columns", []):
-        return  # code 를 안 뽑았으면 검사할 수단이 없다.
+        raise AssertionError(f"{SUPPLY_TABLE}: code 를 뽑지 않아 폐지 종목이 담겼는지 볼 수 없다 — cols 에 code 를 넣거나 "
+                             "require_delisted=False 로 명시하라.")
     if not (expected & set(df["code"].drop_duplicates().astype(str))):
         raise AssertionError(
             f"{SUPPLY_TABLE} 조회 구간에 폐지 종목 수급 {len(expected)}개가 있는데 "
@@ -867,6 +871,12 @@ def _fetch_codes(con: Any, sql: str, params: Iterable[Any]) -> set:
     return {r[0] for r in con.execute(sql, tuple(params)).fetchall()}
 
 
+def _iso_day(day: str) -> str:
+    """``YYYYMMDD`` 를 ``YYYY-MM-DD`` 로. SQLite 의 날짜는 문자열이라 원문 그대로면 상한 뒤의 행이 돌아온다(#19 와 같은 꼴)."""
+    s = str(day)
+    return f"{s[:4]}-{s[4:6]}-{s[6:]}" if len(s) == 8 and s.isdigit() else day
+
+
 def _date_where(con: Any, col: str, start: str | None, end: str | None) -> tuple[list[str], list]:
     """``col`` 의 날짜 구간 WHERE 조각과 바인딩 값을 만든다.
 
@@ -883,10 +893,10 @@ def _date_where(con: Any, col: str, start: str | None, end: str | None) -> tuple
     where, params = [], []
     if start is not None:
         where.append(f"{col} >= {ph}")
-        params.append(start)
+        params.append(_iso_day(start))
     if end is not None:
         where.append(f"{col} <= {ph}")
-        params.append(end)
+        params.append(_iso_day(end))
     return where, params
 
 
@@ -898,7 +908,7 @@ def _assert_table_has_delisted(con: Any, df: pd.DataFrame, *, table: str, date_c
 
     Args:
         con: 열린 연결.
-        df: 조회 결과. ``code`` 열이 없으면 검사하지 않는다.
+        df: 조회 결과. 폐지 종목이 있는 구간에서 ``code`` 열이 없으면 오류다.
         table: 검사할 표(모듈 상수).
         date_col: 그 표의 날짜 열.
         start: 조회 시작일(포함) 또는 ``None``.
@@ -911,8 +921,11 @@ def _assert_table_has_delisted(con: Any, df: pd.DataFrame, *, table: str, date_c
     where.append("code IN (SELECT code FROM delisted_stocks)")
     sql = f"SELECT DISTINCT code FROM {table} WHERE {' AND '.join(where)}"  # noqa: S608 — 모듈 상수
     expected = _fetch_codes(con, sql, params)
-    if not expected or "code" not in getattr(df, "columns", []):
+    if not expected:
         return
+    if "code" not in getattr(df, "columns", []):
+        raise AssertionError(f"{table}: code 를 뽑지 않아 폐지 종목이 담겼는지 볼 수 없다 — cols 에 code 를 넣거나 "
+                             "require_delisted=False 로 명시하라.")
     if not (expected & set(df["code"].drop_duplicates().astype(str))):
         raise AssertionError(
             f"{table} 조회 구간에 폐지 종목 {len(expected)}개가 있는데 결과엔 하나도 없다 — "

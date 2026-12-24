@@ -739,7 +739,10 @@ def main() -> int:
     """CLI: 진단 리포트를 출력하거나(기본) ``--rebuild-db`` 로 ``daily_bars_adjusted`` 를 전체 재계산한다.
 
     Returns:
-        프로세스 종료 코드(항상 0).
+        프로세스 종료 코드(0).
+
+    Raises:
+        SystemExit: ``--rebuild-db`` 인데 ``daily_bars`` 가 비어 쓴 행이 없을 때.
     """
     import argparse
     ap = argparse.ArgumentParser(description="기업행동 조정 진단 리포트 / DB 조정가 테이블 재생성")
@@ -753,6 +756,10 @@ def main() -> int:
 
     if args.rebuild_db:
         n = rebuild_adjusted_table(con)
+        if n == 0:
+            # 성공으로 끝내면 DAG 는 초록인데 표는 어제 것이다.
+            con.close()
+            raise SystemExit("daily_bars 가 비어 있다 — daily_bars_adjusted 를 고치지 않았다")
         print(f"daily_bars_adjusted 재생성 완료: {n}행 upsert")
         con.close()
         return 0
