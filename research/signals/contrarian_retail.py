@@ -645,7 +645,10 @@ try:
     @numba.njit(cache=True)
     def _sim_core(C, ADV, RI, PR, start_index, adv_floor, top_mom, ext_q,
                   stop, target, trail, hold, cost_rt):
-        """simulate_momentum_long(retail_rule='dump')의 njit 등가 — 트레이드 수익·진입일 반환.
+        """simulate_momentum_long(retail_rule='dump')의 njit 판 — 트레이드 수익·진입일 반환.
+
+        ⚠️ 하나가 다르다: 급등주가 10종목 미만인 날을 건너뛴다(파이썬 판은 5종목 미만). 유니버스가 얇은 날에만
+        갈린다. 기록된 BO 결과가 이 값으로 나왔으니 맞추려면 재검증이 먼저다(ROADMAP R3).
 
         진입: ADV통과 급등주(모멘텀 top_mom 분위↑) 중 개미강도 하위(1-ext_q 분위↓).
         청산: 손절(−stop) > 트레일(고점−trail, 수익권) > 목표(+target) > 시간(hold). 재진입 금지.

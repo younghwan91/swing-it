@@ -350,7 +350,7 @@ def _print_summary(rep: dict) -> None:
     print(f"  OOS n={gr['n']}  기대값R={gr['expectancy_R']:+.3f}  "
           f"95%CI=[{ci[0]:+.3f}, {ci[1]:+.3f}]")
     fc = gr["fold_consistency"]
-    print(f"  폴드 {fc['n_positive']}/{fc['n_folds']} 양수  monster={gr['monster_share']:.0%}  "
+    print(f"  폴드 {fc['n_positive']}/{fc['n_valid']} 양수  monster={gr['monster_share']:.0%}  "
           f"최장연패={gr['max_loss_streak']}")
     df = gr.get("deflation")
     if df is not None:

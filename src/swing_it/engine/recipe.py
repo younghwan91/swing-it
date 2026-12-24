@@ -52,13 +52,11 @@ class ExperimentConfig:
     Attributes:
         experiment_type: Simulation paradigm; only ``"cross_sectional"`` is wired.
         arms: Arms to run on the same panels.
-        adjust: Carried on the config; not read by :func:`run_recipe` today.
         signal_panel: Optional precomputed long ``code``/``date``/``signal`` panel.
     """
 
     experiment_type: str        # "cross_sectional"
     arms: list[ArmSpec]
-    adjust: bool = True
     signal_panel: pd.DataFrame | None = None  # cross_sectional precomputed signal
 
 
@@ -69,7 +67,6 @@ def _run_cross_sectional(
     config: ExperimentConfig,
     prices: pd.DataFrame,
     earnings: pd.DataFrame | None,
-    shares: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, dict]]:
     """Run every arm of a cross-sectional config on one set of panels.
 
@@ -78,7 +75,6 @@ def _run_cross_sectional(
         prices: Long ``code``/``date``/``close``/``trade_value``.
         earnings: Long ``code``/``date``/``yoy`` panel (unused when
             ``config.signal_panel`` is set).
-        shares: Accepted for signature symmetry; not used.
 
     Returns:
         ``(table, summaries)`` — per-arm ``n``/``sharpe``/``t_stat``/``cum_net``/
@@ -103,7 +99,6 @@ def run_recipe(
     config: ExperimentConfig,
     prices: pd.DataFrame,
     earnings: pd.DataFrame | None,
-    shares: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, dict]]:
     """Dispatch an :class:`ExperimentConfig` to its simulation module.
 
@@ -112,7 +107,6 @@ def run_recipe(
         prices: Long ``code``/``date``/``close``/``trade_value``.
         earnings: Long ``code``/``date``/``yoy`` panel (unused when
             ``config.signal_panel`` is set).
-        shares: Passed through to the paradigm runner; currently unused.
 
     Returns:
         ``(table, verdicts)``:
@@ -122,5 +116,5 @@ def run_recipe(
         ValueError: ``config.experiment_type`` is not a wired paradigm.
     """
     if config.experiment_type == "cross_sectional":
-        return _run_cross_sectional(config, prices, earnings, shares)
+        return _run_cross_sectional(config, prices, earnings)
     raise ValueError(f"unknown experiment_type: {config.experiment_type!r}")

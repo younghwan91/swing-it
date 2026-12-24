@@ -206,6 +206,13 @@ def test_gate_report_returns_dict_without_pass_fail():
     assert abs(rep["cost_edge_dies"] - 0.010) < 1e-12
 
 
+def test_gate_report_counts_empty_folds_apart():
+    """늦게 시작한 자료는 앞 폴드가 비어 있다(NaN). 실패한 폴드로 읽히지 않게 유효 폴드 수를 따로 준다."""
+    nan = float("nan")
+    fc = gate_report(np.array([1.0, -1.0, 2.0]), fold_expectancies=[nan, nan, 0.1, 0.2, -0.1], n_boot=50)["fold_consistency"]
+    assert (fc["n_folds"], fc["n_valid"], fc["n_positive"]) == (5, 3, 2)
+
+
 def test_gate_report_optional_blocks_absent():
     R = np.array([1.0, -1.0, 2.0, -1.0, 3.0])
     rep = gate_report(R, n_boot=200)

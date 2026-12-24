@@ -117,7 +117,8 @@ def gate_report(
         dict: n, expectancy_R, expectancy_ci=(lo, hi), monster_share, max_loss_streak,
         (n_trials 주면) deflation={n_trials, observed_sharpe, expected_max_sharpe_h0,
         deflated_sharpe, prob_sharpe_gt0, prob_deflated_sharpe, t_haircut},
-        (fold_expectancies 주면) fold_consistency={n_folds, n_positive, fold_expectancies},
+        (fold_expectancies 주면) fold_consistency={n_folds, n_valid, n_positive, fold_expectancies}
+        (n_valid = 트레이드가 있는 폴드 — 빈 폴드를 분모에 넣으면 실패한 폴드로 읽힌다),
         (cost_curve 주면) cost_edge_dies. bool 판정 키는 포함하지 않는다.
     """
     R = np.asarray(oos_R, float)
@@ -136,6 +137,7 @@ def gate_report(
         fe = np.asarray(fold_expectancies, float)
         report["fold_consistency"] = {
             "n_folds": int(len(fe)),
+            "n_valid": int(np.isfinite(fe).sum()),
             "n_positive": int((fe > 0).sum()),
             "fold_expectancies": [float(x) for x in fe],
         }
