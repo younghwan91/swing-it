@@ -181,6 +181,47 @@ def test_flip_rule_looks_past_a_second_fail(tmp_path):
         record_stage(STUDY, Stage.ALPHA_VALIDATION, "pass", reason="왜", evidence=[ev], reviewer=_verified(tmp_path), root=tmp_path)
 
 
+def test_an_evidence_free_fail_cannot_be_undone_with_the_overturned_pass(tmp_path):
+    """fail 은 증거 없이도 적힌다. 그때 직전 pass 의 증거를 그대로 다시 대면 아무것도 새로 검증되지 않았다."""
+    _open_upto(tmp_path, Stage.ALPHA_VALIDATION)
+    ev, rev = _doc(tmp_path, "r.md", "결과\n"), _verified(tmp_path)
+    kw = dict(reason="왜", root=tmp_path)
+    record_stage(STUDY, Stage.ALPHA_VALIDATION, "pass", evidence=[ev], reviewer=rev, **kw)
+    record_stage(STUDY, Stage.ALPHA_VALIDATION, "fail", reason="누출 발견", root=tmp_path)
+    with pytest.raises(RecordRejected, match="같은 증거"):
+        record_stage(STUDY, Stage.ALPHA_VALIDATION, "pass", evidence=[ev], reviewer=rev, **kw)
+    new = _doc(tmp_path, "r2.md", "다시 돌린 결과\n")
+    with pytest.raises(RecordRejected, match="검증 문서"):
+        record_stage(STUDY, Stage.ALPHA_VALIDATION, "pass", evidence=[new], reviewer=rev, **kw)
+    rev2 = _doc(tmp_path, "R2_verified.md", "quant-reviewer 리뷰 2\n")
+    record_stage(STUDY, Stage.ALPHA_VALIDATION, "pass", evidence=[new], reviewer=rev2, **kw)
+    require_stage(STUDY, Stage.FORECAST, root=tmp_path)
+
+
+def test_recording_after_a_lost_final_newline_keeps_the_chain(tmp_path):
+    """편집기가 마지막 개행을 지운 원장에 덧붙이면 두 줄이 붙어 원장 전체가 막혔다."""
+    _pass(tmp_path, Stage.UNIVERSE)
+    p = gate.ledger_path(STUDY, root=tmp_path)
+    p.write_text(p.read_text(encoding="utf-8").rstrip("\n"), encoding="utf-8")
+    _pass(tmp_path, Stage.DATA)
+    assert len(gate.read_events(STUDY, root=tmp_path)) == 2
+
+
+def test_a_failed_append_leaves_the_ledger_as_it_was(tmp_path, monkeypatch):
+    """디스크가 차서 반쪽 줄이 남으면 이 연구의 모든 단계가 막힌다 — 되돌리고 오류를 올린다."""
+    _pass(tmp_path, Stage.UNIVERSE)
+    p = gate.ledger_path(STUDY, root=tmp_path)
+    before = p.read_bytes()
+
+    def full(_fd):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(gate.os, "fsync", full)
+    with pytest.raises(OSError, match="No space"):
+        _pass(tmp_path, Stage.DATA)
+    assert p.read_bytes() == before
+
+
 def test_fail_needs_a_reason(tmp_path):
     with pytest.raises(RecordRejected, match="사유"):
         record_stage(STUDY, Stage.UNIVERSE, "fail", root=tmp_path)

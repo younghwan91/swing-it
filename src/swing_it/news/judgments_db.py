@@ -24,6 +24,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import warnings
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -464,4 +465,17 @@ class JudgmentLedger:
                          batch_id=e.get("batch_id"), usage=e.get("usage"))
             for e in entries
         ]
-        return write_judgments(self.con, rows)
+        counts = write_judgments(self.con, rows)
+        if counts["unchanged"]:
+            # 성공 행은 덮어쓰지 않는다(의도). 입력이 바뀌어 다시 판정한 쌍이면 원장에는 옛 입력의 판정이 남으니 알린다.
+            cur = self.con.cursor()
+            cur.execute("SELECT article_id, code, input_hash FROM article_judgments "
+                        "WHERE judge = %s AND output IS NOT NULL AND article_id = ANY(%s)",
+                        (self.spec.judge, sorted({r["article_id"] for r in rows})))
+            kept = {(aid, code): h for aid, code, h in cur.fetchall()}
+            stale = sorted({e["key"] for e in entries
+                            if kept.get(resolved[e["key"]], e["input_hash"]) != e["input_hash"]})
+            if stale:
+                warnings.warn(f"원장에 다른 입력의 {self.spec.judge} 판정이 남은 쌍 {len(stale)}개(새 판정은 원장에 안 들어갔다), "
+                              f"예: {stale[:3]}", RuntimeWarning, stacklevel=2)
+        return counts

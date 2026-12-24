@@ -29,6 +29,14 @@ find = "    if not fails:\n        return None\n"
 replace = "    return None\n"
 
 [[mutation]]
+id = "evidence-free-fail-undone-by-the-old-pass"
+why = "증거 없는 fail 뒤에 직전 pass 를 그대로 다시 적으면 재검증 없이 게이트가 열린다"
+guards = ["tests/test_pipeline_gate.py::test_an_evidence_free_fail_cannot_be_undone_with_the_overturned_pass"]
+file = "src/swing_it/pipeline/gate.py"
+find = "    overturned = fails + ([before[-1]] if before and before[-1][\"status\"] == \"pass\" else [])"
+replace = "    overturned = fails"
+
+[[mutation]]
 id = "reason-optional"
 why = "사유 없는 기록은 왜 그렇게 적었는지 지운다 — 일부러 안 쓴 것과 잊은 것이 구별되지 않는다"
 guards = ["tests/test_pipeline_gate.py::test_skip_needs_a_non_empty_reason",

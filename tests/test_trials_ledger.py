@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from swing_it.diagnostics.trials import (
     config_fingerprint,
     count_trials,
@@ -74,5 +76,15 @@ def test_corrupt_lines_do_not_break_counting(tmp_path):
     p = ledger_path("x", logs_dir=tmp_path)
     with p.open("a", encoding="utf-8") as fh:
         fh.write("{ this is not json\n\n")
+    record_trial("x", CFG_B, logs_dir=tmp_path)
+    with pytest.warns(RuntimeWarning, match="못 읽는 줄 1개"):  # 세지 못한 시행이 있으면 N 이 작다 — 조용히 넘기지 않는다
+        assert count_trials("x", logs_dir=tmp_path) == 2
+
+
+def test_recording_after_a_lost_final_newline_keeps_both_trials(tmp_path):
+    """마지막 개행이 없는 원장에 그대로 덧붙이면 앞 시행과 새 시행이 한 줄이 되어 둘 다 사라진다."""
+    record_trial("x", CFG_A, logs_dir=tmp_path)
+    p = ledger_path("x", logs_dir=tmp_path)
+    p.write_text(p.read_text(encoding="utf-8").rstrip("\n"), encoding="utf-8")
     record_trial("x", CFG_B, logs_dir=tmp_path)
     assert count_trials("x", logs_dir=tmp_path) == 2

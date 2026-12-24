@@ -245,7 +245,7 @@ def _collect_batches(bj: BatchJudge, on_result: Callable[[str, dict], None]) -> 
         text = bj._http("GET", batch["results_url"]).text
         keys = entry["custom_ids"]
         seen: set[str] = set()
-        for line in text.splitlines():
+        for line in text.split("\n"):  # splitlines 는 JSON 문자열 안의 U+2028·U+0085 에서도 자른다
             if not line.strip():
                 continue
             row = json.loads(line)

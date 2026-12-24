@@ -182,7 +182,8 @@ def select_lowvol_portfolio(
         meta: Optional ``code``/``name``/``market``/``sector`` for display and the
             SPAC/REIT exclusion. ``None`` disables both.
         asof: Rebalance date (``YYYY-MM-DD``); default = latest price date.
-        vol_window: Trailing window (days) of daily returns for the vol estimate.
+        vol_window: Trailing window (days) of daily returns for the vol estimate. Names
+            without a full window are left out, as in :func:`lowvol_backtest`.
         adv_floor: Trailing-ADV liquidity floor (백만원).
         adv_window: Trailing window (days) for the ADV measure (excludes ``asof``).
         n_deciles: Number of cross-sectional deciles (extreme two are the book).
@@ -202,9 +203,11 @@ def select_lowvol_portfolio(
         return _empty_book()
     t = dates.index(asof) if asof else len(dates) - 1
 
-    lo = max(0, t - vol_window)
-    rets = C[:, lo + 1:t + 1] / C[:, lo:t] - 1.0
-    vol = np.nanstd(rets, axis=1, ddof=1) if rets.shape[1] > 1 else np.full(len(codes), np.nan)
+    # 백테스트와 같은 신호 함수를 쓴다 — vol_window 를 다 채우지 못한 종목(신규 상장)은 변동성이 없는 것이지 낮은 게 아니다.
+    day = str(dates[t])
+    past = prices[prices["date"].astype(str) <= day].sort_values("date").groupby("code").tail(vol_window + 1)
+    vp = realized_vol_panel(past, window=vol_window)
+    vol = vp[vp["date"] == day].set_index("code")["vol"].reindex([str(c) for c in codes]).to_numpy(float)
     adv = np.nanmean(V[:, max(0, t - adv_window):t], axis=1)
     excl = _eligible_meta_exclusions(meta)
 

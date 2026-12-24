@@ -45,6 +45,13 @@ def test_load_env_db_reads_and_exports_a_quoted_value(no_env):
     assert os.environ["KR_QUANT_DB"] == "postgresql://file/db"
 
 
+def test_load_env_db_needs_the_exact_name(no_env):
+    """접두가 같은 다른 변수(관리자 DSN 등)를 집으면 엉뚱한 DB 에 붙는다(감사 L7)."""
+    (no_env / ".env").write_text("KR_QUANT_DB_ADMIN=postgresql://admin/db\nexport KR_QUANT_DB=postgresql://file/db\n",
+                                 encoding="utf-8")
+    assert load_env_db() == "postgresql://file/db"
+
+
 def test_load_env_db_skips_an_empty_assignment(no_env):
     (no_env / ".env").write_text("KR_QUANT_DB=\n", encoding="utf-8")
     assert load_env_db() == ""
@@ -181,7 +188,7 @@ def test_market_cap_bulk_equals_single_with_knowledge_dates():
                         [(c, d, int(rng.choice([-1, 1]) * rng.integers(1_000, 90_000))) for d in days if rng.random() < 0.85])
         for d in sorted(rng.choice(days, 5, replace=False)):
             lag = int(rng.choice([-1, 0, 3, 30]))  # -1 = NULL(기준일에 안다), 30 = 창 끝 뒤에야 안다
-            kd = None if lag < 0 else (pd.Timestamp(d) + pd.Timedelta(days=lag)).date().isoformat()
+            kd = None if lag < 0 else (pd.Timestamp(str(d)) + pd.Timedelta(days=lag)).date().isoformat()
             con.execute("INSERT INTO shares_outstanding_history VALUES (?, ?, ?, ?)",
                         (c, d, int(rng.choice([0, 5_000_000, 12_345_678])), kd))
     con.commit()

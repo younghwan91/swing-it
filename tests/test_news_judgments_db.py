@@ -77,8 +77,13 @@ class FakeCursor:
         elif sql.startswith("INSERT INTO judges"):
             judge, model, sha, _system, user, params = args[:6]
             self.db[judge] = (model, sha, user, json.loads(params))
+        elif sql.startswith("SELECT article_id, code, input_hash"):
+            self._rows = [("toss:a", "005930", "old")]
         else:
             raise AssertionError(sql)
+
+    def fetchall(self):
+        return self._rows
 
     def fetchone(self):
         return self._rows[0] if self._rows else None
@@ -158,3 +163,19 @@ def test_ledger_refuses_unmapped_keys_before_writing() -> None:
     with pytest.raises(UnmappedKeys):
         led.record([{"key": "u|005930", "input_hash": "h", "output": {}, "judged_at": AT, "judged_at_exact": True}])
     assert con.db == {}  # 등록도 안 했다
+
+
+@pytest.mark.parametrize(("new_hash", "warns"), [("new", True), ("old", False)])
+def test_ledger_reports_a_judgment_it_did_not_replace(monkeypatch, new_hash, warns) -> None:
+    """입력이 바뀌어 다시 판정해도 원장은 옛 성공 행을 지킨다 — 두 저장소가 어긋난 것을 알린다."""
+    import warnings
+
+    from swing_it.news import judgments_db
+
+    monkeypatch.setattr(judgments_db, "write_judgments", lambda con, rows: {"inserted": 0, "updated": 0, "unchanged": 1})
+    key = f"{pair_key_article('toss:a')}|005930"
+    led = JudgmentLedger(FakeCon(), V2R3_HAIKU55, kmap={pair_key_article("toss:a"): "toss:a"})
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        led.record([{"key": key, "input_hash": new_hash, "output": {}, "judged_at": AT, "judged_at_exact": True}])
+    assert [key in str(w.message) for w in got] == ([True] if warns else [])

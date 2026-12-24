@@ -69,6 +69,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from swing_it._jsonl import end_last_line
 from swing_it.news.judgments_db import JudgmentLedger, connect_db, spec_for_request
 from swing_it.news.prefilter import PairFilter, add_filter_args, filter_from_args, keep_pair
 from swing_it.news.prompt import (
@@ -577,6 +578,7 @@ def append_jsonl(path: Path, rows: Sequence[dict]) -> None:
     if not rows:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
+    end_last_line(path)
     with path.open("a", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -787,7 +789,7 @@ class BatchJudge:
         }
 
     def _http(self, method: str, url: str, **kw: Any) -> httpx.Response:
-        """멱등 요청 — 429·5xx 는 지수 대기로 최대 5번 재시도한다(배치 생성에는 쓰지 않는다).
+        """멱등 요청 — 429·5xx·전송 오류(타임아웃·끊김)는 지수 대기로 최대 5번 재시도한다(배치 생성에는 쓰지 않는다).
 
         Args:
             method: HTTP 메서드.
@@ -799,15 +801,25 @@ class BatchJudge:
 
         Raises:
             httpx.HTTPStatusError: 재시도 뒤에도 오류 상태이거나 재시도 대상이 아닌 오류 상태일 때.
+            httpx.TransportError: 마지막 시도도 전송 오류로 끝났을 때.
             RuntimeError: API 키가 없을 때.
         """
         delay = JUDGE_HTTP.backoff_base_s
         for attempt in range(JUDGE_HTTP.max_attempts):
-            resp = self.client.request(method, url, headers=self._headers(), timeout=JUDGE_HTTP.timeout_s, **kw)
-            if resp.status_code not in JUDGE_HTTP.retry_statuses or attempt == JUDGE_HTTP.max_attempts - 1:
-                resp.raise_for_status()
-                return resp
-            self.log(f"HTTP {resp.status_code} on {method} {url} -- retry in {delay:.0f}s")
+            last = attempt == JUDGE_HTTP.max_attempts - 1
+            try:
+                resp = self.client.request(method, url, headers=self._headers(), timeout=JUDGE_HTTP.timeout_s, **kw)
+            except httpx.TransportError as exc:
+                # 몇 시간짜리 폴링이 순간 끊김 한 번에 죽지 않게 한다. 여기 오는 요청은 전부 멱등이다.
+                if last:
+                    raise
+                why = type(exc).__name__
+            else:
+                if resp.status_code not in JUDGE_HTTP.retry_statuses or last:
+                    resp.raise_for_status()
+                    return resp
+                why = f"HTTP {resp.status_code}"
+            self.log(f"{why} on {method} {url} -- retry in {delay:.0f}s")
             self.sleep(delay)
             delay = min(delay * JUDGE_HTTP.backoff_factor, JUDGE_HTTP.backoff_max_s)
         raise AssertionError("unreachable")
@@ -985,19 +997,31 @@ class BatchJudge:
             self.log(f"listing batches failed: {exc}")
             return None
         known = {b["id"] for b in self._load_state().get("batches", [])}
-        since = dt.datetime.fromisoformat(entry["attempted_at"]) - UNCERTAIN_SKEW
         out = []
         for b in listed.get("data") or []:
-            try:
-                created = dt.datetime.fromisoformat(str(b["created_at"]).replace("Z", "+00:00"))
-            except (KeyError, ValueError):
-                created = None
             total = sum((b.get("request_counts") or {}).values())
-            if b.get("id") in known or (created is not None and created < since):
+            if b.get("id") in known or self._predates(b, entry):
                 continue
             if total == entry["requests"]:
                 out.append(b["id"])
         return out
+
+    @staticmethod
+    def _predates(batch: Mapping[str, Any], entry: UncertainSubmit) -> bool:
+        """배치가 그 생성 시도보다 먼저(시계 오차 :data:`UNCERTAIN_SKEW` 를 빼고) 만들어졌는가 — 그러면 그 시도의 배치가 아니다.
+
+        Args:
+            batch: API 의 배치 객체(``created_at``).
+            entry: ``uncertain_submits`` 항목(``attempted_at``).
+
+        Returns:
+            먼저 만들어졌으면 ``True``. ``created_at`` 이 없거나 읽을 수 없으면 ``False``.
+        """
+        try:
+            created = dt.datetime.fromisoformat(str(batch["created_at"]).replace("Z", "+00:00"))
+        except (KeyError, ValueError):
+            return False
+        return created < dt.datetime.fromisoformat(entry["attempted_at"]) - UNCERTAIN_SKEW
 
     def _uncertain_message(self, entry: UncertainSubmit, candidates: list[str] | None) -> str:
         """:class:`SubmitUncertain` 메시지 — 무엇이 실패했고 어떻게 복구하는지.
@@ -1044,13 +1068,13 @@ class BatchJudge:
         self.log(f"chunk {chunk}: no batch from the failed create is listed -- resubmitting")
 
     def adopt_batch(self, batch_id: str) -> None:
-        """Record an existing batch for the uncertain create it belongs to (matched by size).
+        """Record an existing batch for the uncertain create it belongs to (matched by size and creation time).
 
         Args:
             batch_id: 채택할 배치 id.
 
         Raises:
-            ValueError: 이미 기록된 배치이거나, 요청 수가 맞는 불확실 시도가 정확히 하나가 아닐 때.
+            ValueError: 이미 기록된 배치이거나, 요청 수가 맞고 배치보다 먼저 시도된 불확실 시도가 정확히 하나가 아닐 때.
             httpx.HTTPStatusError: 배치 조회 실패.
         """
         batch = self._http("GET", f"{API}/v1/messages/batches/{batch_id}").json()
@@ -1058,7 +1082,7 @@ class BatchJudge:
         state = self._load_state()
         if batch_id in {b["id"] for b in state.get("batches", [])}:
             raise ValueError(f"{batch_id} is already recorded")
-        matches = [u for u in state.get("uncertain_submits", []) if u["requests"] == total]
+        matches = [u for u in state.get("uncertain_submits", []) if u["requests"] == total and not self._predates(batch, u)]
         if len(matches) != 1:
             raise ValueError(
                 f"{batch_id} has {total} requests: {len(matches)} uncertain create(s) match"
@@ -1108,6 +1132,7 @@ class BatchJudge:
         Raises:
             Exception: 원장 쓰기(``ledger.record``) 실패를 그대로 올린다(예 ``UnmappedKeys``·DB 오류) —
                 파일·상태는 건드리지 않는다.
+            ValueError: 결과는 있는데 이 항목의 custom_id 가 하나도 없을 때 — 다른 작업의 배치를 채택한 것이다.
             httpx.HTTPStatusError: 배치 조회·결과 다운로드 실패.
         """
         batch = self.wait(entry["id"])
@@ -1144,7 +1169,7 @@ class BatchJudge:
                                 "batch_id": entry["id"], "judged_at": judged_at, "judged_at_exact": True,
                                 "usage": u})
 
-        for line in text.splitlines():
+        for line in text.split("\n"):  # splitlines 는 JSON 문자열 안의 U+2028·U+0085 에서도 자른다
             if not line.strip():
                 continue
             row = json.loads(line)
@@ -1189,6 +1214,9 @@ class BatchJudge:
             cache_rows.append(cached)
             to_ledger(key, cid, u, output=cached["v2"])
             ok += 1
+        if keys and not seen and text.strip():
+            # 그대로 두면 모든 쌍이 missing_result 로 적혀 시도 횟수를 하나씩 태우고 청크가 끝난 것으로 표시된다.
+            raise ValueError(f"batch {entry['id']}: none of its results belong to chunk {entry['chunk']} -- wrong batch adopted?")
         for cid in set(keys) - seen:
             error_rows.append({"key": keys[cid], "reason": "missing_result", "detail": None, "batch_id": entry["id"]})
             to_ledger(keys[cid], cid, None, error="missing_result: null")
@@ -1231,6 +1259,27 @@ class BatchJudge:
 
     # --- orchestration ------------------------------------------------------------
 
+    def _check_ledger_judge(self, run: Mapping[str, Any]) -> None:
+        """저장된 런의 judge 와 원장에 적을 judge 가 같은지 본다.
+
+        요청은 저장된 런의 정의로 나갔는데 원장 이름은 오늘의 CLI 플래그에서 온다. 어긋나면 판정이 다른 judge 로 적히고,
+        원장은 성공 행을 덮어쓰지 않으므로 다시 돌려도 고쳐지지 않는다.
+
+        Args:
+            run: 상태의 ``run``.
+
+        Raises:
+            ValueError: 두 judge 가 다를 때.
+        """
+        if self.ledger is None or not run:
+            return
+        stored = judge_spec(run["model"], run.get("system_addendum", self.addendum))
+        if stored.judge != self.ledger.spec.judge:
+            raise ValueError(
+                f"stored run is judge {stored.judge}, but this call would record {self.ledger.spec.judge} "
+                "-- rerun with the run's own --model/--system-addendum flags"
+            )
+
     def collect_pending(self) -> dict:
         """Collect every batch not processed yet; submit nothing.
 
@@ -1241,7 +1290,11 @@ class BatchJudge:
 
         Returns:
             요약 ``{"resumed", "submitted", "succeeded", "failed", "collect_only", "usage", "measured_usd"}``.
+
+        Raises:
+            ValueError: 저장된 런의 judge 가 원장에 적을 judge 와 다를 때.
         """
+        self._check_ledger_judge(self._load_state().get("run") or {})
         summary: dict = {
             "resumed": 1,
             "submitted": 0,
@@ -1414,9 +1467,11 @@ class BatchJudge:
 
         Raises:
             KeyError: 저장 표본의 키가 ``by_key`` 에 없을 때.
+            ValueError: 저장된 런의 모델·보충이 원장에 적을 judge 와 다를 때.
             BudgetExceeded: 남은 청크 추정이 현재 예산을 넘을 때.
             SubmitUncertain: 배치 생성 여부를 모를 때.
         """
+        self._check_ledger_judge(run)
         submitted = {b["chunk"] for b in self._load_state()["batches"]}
         remaining: list[tuple[int, list[str], list[BatchRequest]]] = []
         for i, chunk_keys in enumerate(run["chunks"]):
@@ -1480,7 +1535,7 @@ def _api_key() -> str | None:
         return key
     env = REPO.parent / "quant-airflow" / ".env"
     if env.exists():
-        for line in env.read_text().splitlines():
+        for line in env.read_text(encoding="utf-8").splitlines():
             if line.startswith("ANTHROPIC_API_KEY="):
                 return line.split("=", 1)[1].strip().strip("\"'")
     return None

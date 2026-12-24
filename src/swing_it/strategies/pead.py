@@ -387,7 +387,8 @@ def recommend_holdings(
     pa = price_arrays(prices)
     C, V, codes, dates = pa.C, pa.V, pa.codes, pa.dates
     t = dates.index(asof) if asof else len(dates) - 1
-    adv = V[:, max(0, t - adv_window):t].mean(axis=1)
+    # 백테스트(core _trailing_adv)처럼 결측 하루는 빼고 평균낸다 — 하루 빠졌다고 종목이 책과 시총 순위에서 사라지면 안 된다.
+    adv = pd.DataFrame(V[:, max(0, t - adv_window):t]).mean(axis=1).to_numpy()
     price_t = C[:, t]
     # 주식수는 asof 그날까지의 스냅숏만 쓴다(market_cap_panel 의 backward as-of). 예전엔 전체 이력의 마지막 값을 써서
     # 과거 asof 에 미래 주식수가 들어갔다(감사 M8).

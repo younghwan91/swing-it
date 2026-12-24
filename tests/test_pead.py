@@ -154,6 +154,23 @@ def test_recommend_holdings_ignores_shares_after_asof():
     assert set(book["code"]) != set(recommend_holdings(prices, panel, leaked, **kw)["code"])
 
 
+def test_recommend_holdings_keeps_a_name_with_one_missing_day():
+    """거래대금이 하루 비어도 백테스트 ADV 는 나머지로 평균낸다 — 책에서 빠지고 시총 순위가 밀리면 안 된다."""
+    from swing_it.features.fundamentals import earnings_yoy_panel
+    from swing_it.strategies.pead import recommend_holdings
+    prices, earnings, dates = _synthetic(n_codes=60)
+    panel = earnings_yoy_panel(earnings, dates)
+    shares = pd.DataFrame({"code": sorted(prices["code"].unique()), "date": dates[0],
+                           "shares_outstanding": [(i + 1) * 1000 for i in range(60)]})
+    kw = dict(top_n=5, adv_floor=0, cap_rank=(10, 40), asof=dates[200])
+    book = recommend_holdings(prices, panel, shares, **kw)
+    top = book["code"].iloc[0]
+    gap = prices[~((prices["code"] == top) & (prices["date"] == dates[195]))]
+    got = recommend_holdings(gap, panel, shares, **kw)
+    assert got["code"].tolist() == book["code"].tolist()
+    assert got["cap_rank"].tolist() == book["cap_rank"].tolist()
+
+
 def test_staggered_cap_tier_restricts_universe():
     from swing_it.features.fundamentals import earnings_yoy_panel
     prices, earnings, dates = _synthetic(n_codes=60)
