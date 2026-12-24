@@ -319,6 +319,22 @@ find = "        elif not path.read_text(encoding=\"utf-8\").startswith(_git(\"sh
 replace = "        elif False:"
 
 [[mutation]]
+id = "lint-develop-not-a-base"
+why = "작업 PR 은 develop 으로 간다 — main 만 보면 develop 에만 있는 fail 줄을 지워도 모른다"
+guards = ["tests/test_check_guardrails.py::test_a_line_only_on_develop_is_protected"]
+file = "scripts/check_guardrails.py"
+find = "    return [\"origin/main\", *([fork.stdout.strip()] if fork.returncode == 0 else [])]"
+replace = "    return [\"origin/main\"]"
+
+[[mutation]]
+id = "lint-library-reads-open-ended"
+why = "라이브러리가 end= 없이 읽으면 러너가 애프터마켓 오염 구간을 읽는다"
+guards = ["tests/test_check_guardrails.py::test_rule_k_library_cannot_read_the_contaminated_range"]
+file = "scripts/check_guardrails.py"
+find = "        return problem or _open_ended_read(tree, names, calls)"
+replace = "        return problem"
+
+[[mutation]]
 id = "lint-missing-base-passes-in-ci"
 why = "기준을 안 받으면 잘라내기 검사가 조용히 꺼진다"
 guards = ["tests/test_check_guardrails.py::test_missing_base_fails_in_ci_but_not_locally"]
@@ -699,7 +715,7 @@ id = "lint-shared-harness-rule-dead"
 why = "게이트가 자체 배터리를 짜면 음성대조·비용 2배 중 빠진 게 드러나지 않는다"
 guards = ["tests/test_check_guardrails.py::test_rule_f_catches_a_gate_with_its_own_battery"]
 file = "scripts/check_guardrails.py"
-find = "        if _USES_HARNESS.search(p.read_text(encoding=\"utf-8\")):"
+find = "        if \"prop_gate\" in map(_Names(tree).name, _call_nodes(tree)):"
 replace = "        if True:"
 
 [[mutation]]

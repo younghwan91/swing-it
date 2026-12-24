@@ -16,6 +16,7 @@ import warnings
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 from krx_quant_core.stats import trials as _core
 from krx_quant_core.stats.trials import LEDGER_NAME, config_fingerprint
 
@@ -26,6 +27,7 @@ __all__ = [
     "config_fingerprint",
     "count_trials",
     "ledger_path",
+    "plain_config",
     "read_trials",
     "record_trial",
 ]
@@ -51,6 +53,27 @@ def _logs_dir(logs_dir: "Path | str | None") -> Path:
     """
     # 호출 시점에 _repo_root 를 찾는다 — 테스트가 monkeypatch 로 바꿀 수 있어야 한다.
     return Path(logs_dir) if logs_dir is not None else _repo_root() / "research" / "logs"
+
+
+def plain_config(value: Any) -> Any:
+    """config 의 numpy 스칼라·배열을 파이썬 값으로 바꾼다(dict·list·tuple 안까지).
+
+    코어의 지문은 모르는 값을 ``str()`` 로 적는다. 긴 배열은 ``...`` 로 줄어 서로 다른 두 config 가 한 시행이 되고,
+    ``np.int64(5)`` 와 ``5`` 는 두 시행이 된다.
+
+    Args:
+        value: config 또는 그 안의 값.
+
+    Returns:
+        같은 모양의 파이썬 값. numpy 가 아닌 값은 그대로.
+    """
+    if isinstance(value, dict):
+        return {k: plain_config(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain_config(v) for v in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    return plain_config(value.tolist()) if isinstance(value, np.ndarray) else value
 
 
 def ledger_path(label: str, *, logs_dir: "Path | str | None" = None) -> Path:
@@ -80,7 +103,7 @@ def record_trial(label: str, config: dict[str, Any], *, note: str | None = None,
         config 지문.
     """
     end_last_line(ledger_path(label, logs_dir=logs_dir))
-    return _core.record_trial(label, config, note=note, logs_dir=_logs_dir(logs_dir))
+    return _core.record_trial(label, plain_config(config), note=note, logs_dir=_logs_dir(logs_dir))
 
 
 def count_trials(label: str, *, logs_dir: "Path | str | None" = None) -> int:

@@ -950,6 +950,9 @@ class FakeLedger:
         self.fail = fail
         self.calls: list[list[dict]] = []
 
+    def preflight(self, keys: list[str]) -> None:
+        self.checked = keys
+
     def record(self, entries: list[dict]) -> dict:
         self.calls.append(entries)
         if self.fail:
@@ -1045,3 +1048,98 @@ def test_run_files_are_named_after_the_run(tmp_path: Path) -> None:
     old = BatchJudge(client=httpx.Client(), api_key=None, model="claude-haiku-5-5", cache=tmp_path / "c", errors=tmp_path / "e",
                      state=tmp_path / "persistence_stage1_state.json", budget_usd=0)
     assert old.batches_log.name == "persistence_stage1_state.batches.log"
+
+
+# --- 같은 판정을 두 번 사지 않는다 (2026-12-24 리뷰) ---------------------------------
+
+
+class InterruptedCreate(FakeAPI):
+    """배치는 만들어졌는데 응답을 받기 전에 Ctrl-C 가 온다."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        resp = super().__call__(request)
+        if request.method == "POST" and self.posts == 1:
+            raise KeyboardInterrupt
+        return resp
+
+
+def test_interrupt_during_create_is_remembered(tmp_path: Path) -> None:
+    pairs, api = [_pair(i) for i in range(2)], InterruptedCreate()
+    with pytest.raises(KeyboardInterrupt):
+        _judge(tmp_path, api).run(pairs, sample=2, stratify=["month"], seed=1)
+    with pytest.raises(SubmitUncertain, match="b1"):
+        _judge(tmp_path, api).run(pairs, sample=2, stratify=["month"], seed=1)
+    assert api.posts == 1
+    j = _judge(tmp_path, api)
+    j.adopt_batch("b1")
+    assert j.run(pairs, sample=2, stratify=["month"], seed=1)["succeeded"] == 2 and api.posts == 1
+
+
+def test_second_process_is_refused_while_one_is_judging(tmp_path: Path) -> None:
+    pytest.importorskip("fcntl")
+    api = FakeAPI()
+    first, second = _judge(tmp_path, api), _judge(tmp_path, api)
+    with first.exclusive():
+        with pytest.raises(judge_batch.JudgeBusy):
+            second.run([_pair(1)], sample=1, stratify=["month"], seed=1)
+        with pytest.raises(judge_batch.JudgeBusy):
+            second.collect_pending()
+        assert second.run([_pair(1)], sample=1, stratify=["month"], seed=1, dry_run=True)["sample"] == 1
+    assert api.posts == 0
+    assert second.run([_pair(1)], sample=1, stratify=["month"], seed=1)["succeeded"] == 1
+
+
+def _named(tmp_path: Path, api: FakeAPI, run: str, chunk: int = 10_000) -> BatchJudge:
+    j = _judge(tmp_path, api, chunk=chunk)
+    j.state = tmp_path / f"{run}.state.json"
+    return j
+
+
+def test_overlapping_runs_do_not_buy_a_pair_twice(tmp_path: Path) -> None:
+    pairs, api = [_pair(i) for i in range(4)], FakeAPI()
+    kw = dict(sample=4, stratify=["month"], seed=1)
+    _named(tmp_path, api, "a", chunk=2).run(pairs, max_submit=1, **kw)
+    assert _named(tmp_path, api, "b").run(pairs, **kw)["submitted"] == 1   # 나머지 두 쌍
+    done = _named(tmp_path, api, "a", chunk=2).run(pairs, **kw)
+    assert done["submitted"] == 0 and done["chunks_left"] == 0 and api.posts == 2
+    assert json.loads((tmp_path / "a.state.json").read_text())["run"]["completed"]
+
+
+def test_pairs_in_flight_in_another_run_are_not_sampled(tmp_path: Path) -> None:
+    pairs, api = [_pair(i) for i in range(3)], FakeAPI()
+    a = _named(tmp_path, api, "a")
+    a.collect = lambda entry: (_ for _ in ()).throw(KeyboardInterrupt)  # 제출만 하고 죽는다
+    with pytest.raises(KeyboardInterrupt):
+        a.run(pairs[:2], sample=2, stratify=["month"], seed=1)
+    out = _named(tmp_path, api, "b").run(pairs, sample=3, stratify=["month"], seed=1)
+    assert out["sample"] == 1 and out["in_flight_elsewhere"] == 2
+
+
+def test_ledger_problem_stops_before_anything_is_bought(tmp_path: Path) -> None:
+    api, j = FakeAPI(), None
+    j = _judge(tmp_path, api)
+    j.ledger = FakeLedger()
+
+    def refuse(keys: list[str]) -> None:
+        raise RuntimeError(f"unmapped {len(keys)}")
+
+    j.ledger.preflight = refuse
+    with pytest.raises(RuntimeError, match="unmapped 2"):
+        j.run([_pair(i) for i in range(2)], sample=2, stratify=["month"], seed=1)
+    assert api.posts == 0
+
+
+def test_expired_requests_do_not_use_up_attempts(tmp_path: Path) -> None:
+    api = FakeAPI(lambda _cid: {"type": "expired"})
+    for i in range(judge_batch.MAX_ATTEMPTS):
+        _judge(tmp_path, api).run([_pair(1)], sample=1, stratify=["month"], seed=1, new_run=i > 0)
+    api.result_for = lambda _cid: {"type": "succeeded", "message": _msg(FEATS)}
+    assert _judge(tmp_path, api).run([_pair(1)], sample=1, stratify=["month"], seed=1, new_run=True)["succeeded"] == 1
+
+
+def test_torn_line_is_reported_and_skipped(tmp_path: Path) -> None:
+    (tmp_path / "cache.jsonl").write_text('{"key": "x"}\n{"key": "to', encoding="utf-8")
+    j, said = _judge(tmp_path, FakeAPI()), []
+    j.log = said.append
+    assert list(j.cached_rows()) == ["x"]
+    assert "cache.jsonl:2" in said[0]

@@ -65,7 +65,7 @@ def record_gate_run(
     data = DataSpec(str(lo)[:10], str(hi)[:10], "gate") if lo and hi else None
     trials_dir = Path(logs_dir).resolve() if logs_dir is not None else _trials._logs_dir(None)
     with start_run(
-        label, config, repo_root=repo, data=data, trials_dir=trials_dir, allow_dirty=True
+        label, _trials.plain_config(config), repo_root=repo, data=data, trials_dir=trials_dir, allow_dirty=True
     ) as run:
         run.log_result(_scalars(result))
     return run.run_id
