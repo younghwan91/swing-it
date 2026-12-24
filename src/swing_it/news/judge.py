@@ -50,7 +50,7 @@ judge 이름(:mod:`swing_it.news.judgments_db` — 모델·system·파라미터�
 - Resumable, no double spend: the chosen sample (keys, chunking, seed, args) is saved to the state file
   before the first submit; each batch id is appended to ``<state>.batches.log`` as soon as the create call
   returns, then recorded in the state. A completed run blocks drawing a fresh sample unless ``--new-run``.
-- Key from ``ANTHROPIC_API_KEY`` or ``../quant-airflow/.env``. 키는 어디에도 찍지 않는다.
+- Key from ``ANTHROPIC_API_KEY`` only. 키는 어디에도 찍지 않는다.
 """
 
 from __future__ import annotations
@@ -781,7 +781,7 @@ class BatchJudge:
             RuntimeError: API 키가 없을 때.
         """
         if not self.api_key:
-            raise RuntimeError("ANTHROPIC_API_KEY not set")
+            raise RuntimeError("ANTHROPIC_API_KEY not set (set -a; . <.env>; set +a)")
         return {
             "x-api-key": self.api_key,
             "anthropic-version": "2023-06-01",
@@ -1526,19 +1526,14 @@ class BatchJudge:
 
 
 def _api_key() -> str | None:
-    """``ANTHROPIC_API_KEY`` 환경변수, 없으면 ``../quant-airflow/.env`` 의 같은 줄. 키는 찍지 않는다.
+    """``ANTHROPIC_API_KEY`` 환경변수. 키는 찍지 않는다.
+
+    다른 레포의 ``.env`` 를 대신 읽지 않는다 — 어느 키로 과금되는지 부르는 사람이 모르게 된다(감사 L11).
 
     Returns:
-        API 키 또는 ``None``.
+        API 키. 없거나 비었으면 ``None``.
     """
-    if key := load_settings().anthropic_api_key:
-        return key
-    env = REPO.parent / "quant-airflow" / ".env"
-    if env.exists():
-        for line in env.read_text(encoding="utf-8").splitlines():
-            if line.startswith("ANTHROPIC_API_KEY="):
-                return line.split("=", 1)[1].strip().strip("\"'")
-    return None
+    return load_settings().anthropic_api_key or None
 
 
 def api_key_for(

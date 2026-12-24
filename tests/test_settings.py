@@ -144,14 +144,13 @@ def test_dart_db_paths_env_split_and_default(clean_env, monkeypatch):
     assert catalysts.dart_db_paths() == ["a.db", "b.db"]
 
 
-def test_judge_api_key_prefers_env_then_quant_airflow_dotenv(clean_env, monkeypatch):
+def test_judge_api_key_comes_from_the_environment_only(clean_env, monkeypatch):
     monkeypatch.setattr(judge, "REPO", clean_env / "swing-it")
-    assert judge._api_key() is None
     (clean_env / "quant-airflow").mkdir()
-    (clean_env / "quant-airflow" / ".env").write_text('OTHER=1\nANTHROPIC_API_KEY="file-key"\n')
-    assert judge._api_key() == "file-key"
+    (clean_env / "quant-airflow" / ".env").write_text('ANTHROPIC_API_KEY="file-key"\n')
+    assert judge._api_key() is None  # 다른 레포의 키로 조용히 과금하지 않는다(감사 L11)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
-    assert judge._api_key() == "file-key"  # 빈 값은 없는 것과 같다
+    assert judge._api_key() is None  # 빈 값은 없는 것과 같다
     monkeypatch.setenv("ANTHROPIC_API_KEY", "env-key")
     assert judge._api_key() == "env-key"
 

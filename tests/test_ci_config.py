@@ -8,9 +8,14 @@ YAML 파서 없이 텍스트로 읽는다 — 이 시험은 표준 라이브러�
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import textwrap
 import tomllib
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 CI = REPO / ".github" / "workflows" / "ci.yml"
@@ -114,6 +119,72 @@ def test_every_ci_job_has_a_timeout():
     jobs = _jobs(CI.read_text(encoding="utf-8"))
     missing = [j for j, block in jobs.items() if not re.search(r"^    timeout-minutes:[ \t]*\d+", block, re.MULTILINE)]
     assert not missing, f"timeout-minutes 가 없는 잡: {missing}"
+
+
+def test_ci_installs_core_only_through_pyproject():
+    """잡이 core 를 따로 깔면 핀과 다른 판을 시험한다 — research 잡이 0.10.1 핀 옆에서 0.8.0 을 시험하고 있었다."""
+    code = "\n".join(line for line in CI.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#"))
+    assert "krx-quant-core" not in code
+    extras = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
+    pin = next(d.split("==")[1] for d in extras["dependencies"] if d.startswith("krx-quant-core=="))
+    assert f"krx-quant-core[portfolio]=={pin}" in extras["optional-dependencies"]["portfolio"]
+
+
+def test_ci_runs_after_merges_to_both_protected_branches():
+    assert re.search(r"push:\n    branches: \[main, develop\]", CI.read_text(encoding="utf-8"))
+
+
+def test_locked_job_tests_the_lockfile():
+    job = _jobs(CI.read_text(encoding="utf-8"))["locked"]
+    assert "uv sync --locked" in job and "uv run --no-sync pytest" in job
+
+
+# --- 커밋 신원 검사 ---------------------------------------------------------------
+
+_OK = "48156556+younghwan91@users.noreply.github.com"
+
+
+def _run_identity_guard(tmp_path, emails, **override):
+    """워크플로의 셸을 그대로 꺼내, 첫 커밋이 origin/main 이고 뒤에 ``emails`` 커밋이 붙은 저장소에서 돌린다."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+
+    def git(*args, email=_OK):
+        who = {f"GIT_{r}_{k}": v for r in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "t"), ("EMAIL", email))}
+        return subprocess.run(["git", *args], cwd=tmp_path, env=env | who, check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    for e in emails:
+        git("commit", "-q", "--allow-empty", "-m", "work", email=e)
+    text = IDENTITY.read_text(encoding="utf-8")
+    script = textwrap.dedent(text.split("        run: |\n", 1)[1])
+    assert "${{" not in script, "이벤트 값은 env 로만 넘긴다 — 셸에 직접 끼우면 브랜치 이름이 명령이 된다"
+    head = git("rev-parse", "HEAD")
+    event = {"EVENT_NAME": "push", "REF_TYPE": "branch", "REF_NAME": "work", "DEFAULT_BRANCH": "main", "BEFORE": "0" * 40,
+             "SHA": head, "PR_BASE": "", "PR_HEAD": head,
+             "ALLOWED_EMAILS": re.search(r"ALLOWED_EMAILS: \|\n((?: {12}.+\n)+)", text).group(1)}
+    return subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env | event | override, capture_output=True, text=True)
+
+
+def test_identity_guard_accepts_allowed_and_empty_ranges(tmp_path):
+    r = _run_identity_guard(tmp_path, [])
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("before", ["0" * 40, "1" * 40], ids=["new-branch", "force-push-lost-before"])
+def test_identity_guard_checks_every_unpublished_commit(tmp_path, before):
+    """가장 오래된 커밋도 본다 — 최근 50개만 보던 때는 이 커밋이 검사 없이 공개됐다. 로그에 이메일은 안 찍는다."""
+    r = _run_identity_guard(tmp_path, ["someone@example.com"] + [_OK] * 50, BEFORE=before)
+    assert r.returncode == 1 and "허용 목록에 없다" in r.stdout
+    assert "someone@example.com" not in r.stdout + r.stderr
+
+
+def test_identity_guard_fails_when_the_range_cannot_be_read(tmp_path):
+    """PR 의 base 커밋이 없어 git 이 범위를 못 읽으면 통과가 아니라 실패다."""
+    r = _run_identity_guard(tmp_path, [_OK], EVENT_NAME="pull_request", PR_BASE="1" * 40)
+    assert r.returncode != 0 and "이상 없음" not in r.stdout
 
 
 # --- 로컬 훅과 CI 의 일치 --------------------------------------------------------

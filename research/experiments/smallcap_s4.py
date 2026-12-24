@@ -151,6 +151,7 @@ def factors(con, p, u, be, day) -> dict:
 
 def main() -> int:
     require_stage(*PIPELINE)
+    cache = Path(os.environ["SMALLCAP_CACHE"])  # 없으면 긴 계산 전에 멈춘다. 공용 /tmp 의 pickle 은 남이 심거나 묵은 것일 수 있다
     t_start = time.time()
     con = connect(os.environ["KR_QUANT_DB"])
     con.set_session(readonly=True, autocommit=True)
@@ -245,7 +246,6 @@ def main() -> int:
            "by_year_event_active": {k: {int(y): float(v) for y, v in d.groupby("year").active.mean().items()} for k, d in study.items()},
            "n_trials_smallcap": count_trials("smallcap"), "runtime_s": time.time() - t_start}
     (OUT / "S4.json").write_text(json.dumps(res, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
-    cache = Path(os.environ.get("SMALLCAP_CACHE", "/tmp"))
     with open(cache / "smallcap_s4_fills.pkl", "wb") as fh:
         pickle.dump({"study": study, "book": book, "codes": p.codes}, fh)
     print(json.dumps({"candidate": candidate, "runtime_s": res["runtime_s"]}))
