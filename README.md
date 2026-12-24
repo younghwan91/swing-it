@@ -21,10 +21,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img alt="시뮬레이션 5,000개 중 신호 없는 무작위 전략의 55%가 6폴드 중 5폴드 양수를 통과합니다. 판별 기준은 폴드 수가 아니라 무작위 대조군의 95백분위 초과 여부입니다." src="docs/images/hero-light.png" width="100%">
+  <img alt="진입 시점을 무작위로 섞은 전략 5,000개 중 55%가 6폴드 중 5폴드 양수를 통과합니다. 판별 기준은 폴드 수가 아니라 무작위 대조군의 95백분위 초과 여부입니다." src="docs/images/hero-light.png" width="100%">
 </picture>
 
-<p align="center"><sub>시뮬레이션 5,000개 중 신호 없는 무작위 전략의 55%가 6폴드 중 5폴드 양수를 통과합니다. 폴드 수가 아니라 무작위 대조군의 95백분위를 기준으로 삼습니다.</sub></p>
+<p align="center"><sub>진입 시점을 무작위로 섞은 전략 5,000개 중 55%가 6폴드 중 5폴드 양수를 통과합니다. 폴드 수가 아니라 무작위 대조군의 95백분위를 기준으로 삼습니다.</sub></p>
 
 ## 핵심 결과
 
@@ -45,7 +45,7 @@ git clone https://github.com/younghwan91/swing-it && cd swing-it
 uv run python research/experiments/prop_gate.py   # 심사 배터리 + 무작위 대조군 — DB·API 키 없이 1초
 ```
 
-실행하면 50회 무작위 대조군에서 신호 없는 전략이 6폴드 중 5폴드 양수를 46% 확률로 통과하는 결과를 바로 확인합니다.
+실행하면 진입 시점을 무작위로 섞은 전략 50개 중 46%가 6폴드 중 5폴드 양수를 통과하는 결과를 바로 확인합니다.
 
 > **데이터 수집은 이 저장소에 없습니다.** DART·키움·KRX·네이버 커넥터와 TimescaleDB 적재는 [quant-airflow](https://github.com/younghwan91/quant-airflow)가 맡고, 이 저장소는 그 DB를 읽기만 합니다.
 
@@ -59,7 +59,7 @@ uv run python research/experiments/prop_gate.py   # 심사 배터리 + 무작위
 
 ## 왜 이렇게 만들었나
 
-- **순수 노이즈도 6폴드 중 5폴드를 절반가량 통과합니다.** 신호가 전혀 없는 합성 전략 5,000개 중 55%가 그 기준을 넘습니다(`scripts/make_hero.py`로 재현). 폴드 수만으로는 신호를 가릴 수 없습니다.
+- **진입 시점을 섞어도 6폴드 중 5폴드를 절반가량 통과합니다.** 평균이 양수(+0.09R)인 합성 표본에서 시점만 섞은 전략 5,000개 중 55%가 그 기준을 넘습니다(`scripts/make_hero.py`로 재현). 평균까지 0인 순수 노이즈는 10%입니다. 폴드 수는 진입 신호의 증거가 되지 못합니다.
 - **무작위 대조군의 95백분위를 넘어야 통과합니다.** 무작위 음성대조·purge/embargo·Deflated Sharpe를 공용 하네스에 고정했고, 이를 건너뛰면 CI 린트가 빌드를 멈춥니다.
 - **기각도 통과와 같은 산출물입니다.** 모든 가설은 근거 숫자와 함께 `research/logs/*/VERDICT.md`에 남습니다. 지금까지 알파 가설 6건 중 상대 초과 판정을 유지한 것은 PEAD 하나뿐입니다.
 

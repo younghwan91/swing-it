@@ -233,7 +233,7 @@ def ic_summary(days: np.ndarray, ics: np.ndarray, h: int) -> ICSummary:
             keep.append(i)
             last = d
     sel = ics[keep]
-    icir = float(sel.mean() / sel.std(ddof=1)) if sel.size > 1 and sel.std(ddof=1) > 0 else float("nan")
+    icir = float(sel.mean() / sel.std(ddof=1)) if sel.size > 1 and sel.std(ddof=1) > 1e-12 else float("nan")
     nw = newey_west_t(ics, h)[1]    # 관측이 lag + 2 보다 적으면 NaN
     return {"n_days": int(ics.size), "mean": float(ics.mean()), "nw_t": nw, "icir_nonoverlap": icir, "n_nonoverlap": int(sel.size)}
 

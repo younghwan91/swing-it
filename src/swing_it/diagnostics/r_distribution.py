@@ -86,7 +86,7 @@ def dist_shape(
         "expectancy_R": float(R.mean()),
         "win_rate": float((R > 0).mean()),
         "payoff": float(wins.mean() / -losses.mean()) if len(wins) and len(losses) else NAN,
-        "skew": float(((R - R.mean()) ** 3).mean() / std ** 3) if std > 0 else NAN,
+        "skew": float(((R - R.mean()) ** 3).mean() / std ** 3) if std > 1e-12 else NAN,
         "left_tail": left_tail,
         "left_tail_share": float((R <= left_tail).mean()),
         "avg_loss_R": float(losses.mean()) if len(losses) else 0.0,
@@ -174,7 +174,8 @@ def conviction_analysis(
 
     Returns:
         반환: {nq, train: [분위 dict...], oos: [...], train_monotonic, oos_monotonic, verdict}.
-        표본이 nq*min_per_q 미만이면 해당 그룹은 None. 둘 중 하나라도 None 이면 단조성·verdict 도 None.
+        표본이 nq*min_per_q 미만이면 해당 그룹은 None. 둘 중 하나라도 None 이거나
+        Q1·Q_nq 가 비면(동점이 많은 feature) 단조성·verdict 도 None.
     """
     feature = np.asarray(feature)
     R = np.asarray(R, float)
@@ -200,9 +201,12 @@ def conviction_analysis(
     tr_mono = oo_mono = None
     verdict = None
     if out["train"] and out["oos"]:
-        tr_mono = out["train"][-1]["expectancy_R"] > out["train"][0]["expectancy_R"]
-        oo_mono = out["oos"][-1]["expectancy_R"] > out["oos"][0]["expectancy_R"]
-        verdict = "predictive" if (tr_mono and oo_mono) else "unstable"
+        ends = [out[nm][i]["n"] for nm in ("train", "oos") for i in (0, -1)]
+        # 값이 많이 겹치는 feature 는 양 끝 분위가 빈다. NaN 비교는 늘 False 라 "불안정"으로 읽히므로 판정하지 않는다.
+        if all(ends):
+            tr_mono = out["train"][-1]["expectancy_R"] > out["train"][0]["expectancy_R"]
+            oo_mono = out["oos"][-1]["expectancy_R"] > out["oos"][0]["expectancy_R"]
+            verdict = "predictive" if (tr_mono and oo_mono) else "unstable"
     return {"nq": nq, "train": out["train"], "oos": out["oos"],
             "train_monotonic": tr_mono, "oos_monotonic": oo_mono, "verdict": verdict}
 
@@ -241,7 +245,7 @@ def hold_curve(
         row = {
             "hold": h,
             "expectancy_R": float(R.mean()) if len(R) else NAN,
-            "top_share": float(np.sort(R)[::-1][:k].sum() / pos) if pos > 0 else 0.0,
+            "top_share": float(np.clip(np.sort(R)[::-1][:k], 0, None).sum() / pos) if pos > 0 else 0.0,
         }
         for thr in right_tails:
             row[f"freq_ge_{thr:g}R"] = float(np.mean(R >= thr)) if len(R) else NAN

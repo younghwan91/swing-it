@@ -1,8 +1,8 @@
-"""README 히어로 이미지 — 순수 노이즈가 "6폴드 중 5폴드 양수"를 얼마나 자주 통과하는가.
+"""README 히어로 이미지 — 진입 시점을 섞은 전략이 "6폴드 중 5폴드 양수"를 얼마나 자주 통과하는가.
 
 `research/experiments/prop_gate.py` 의 랜덤 음성대조(``random_entry_control``)와 같은 절차를
 numpy 로 재현한다: 진입일과 수익을 합성 풀(600 트레이드, ``_synthetic_setup(seed=1, edge=0.02)``)
-에서 서로 독립으로 복원추출해 신호를 파괴하고, 고정 6폴드(``FOLDS``)의 TEST 구간별 평균 R 부호를
+에서 서로 독립으로 복원추출해 시점 정보를 없애고(풀의 평균 +0.09R 은 남는다), 고정 6폴드(``FOLDS``)의 TEST 구간별 평균 R 부호를
 센다. seed=7 의 첫 50 draw 는 docs/guide.md §2 가 인용하는 실행과 같은 수열이다(카운트·p95 일치 확인).
 
 실행(레포 루트): ``uv run python scripts/make_hero.py``
@@ -29,7 +29,7 @@ SEED = 7            # prop_gate.main() 의 음성대조와 같은 seed → 첫 5
 STOP = 0.10
 COST = COSTS[0]     # 46 bp 왕복(기준 비용)
 PASS_K = 5          # "6폴드 중 5폴드 양수"
-GENERATED = "2026-10-19"
+GENERATED = "2026-12-24"
 
 
 def simulate() -> tuple[np.ndarray, np.ndarray, int]:
@@ -41,7 +41,7 @@ def simulate() -> tuple[np.ndarray, np.ndarray, int]:
     oos_exp = np.empty(N_DRAWS, float)
     for i in range(N_DRAWS):
         ed = rng.choice(entry, size=n, replace=True)
-        rr = rng.choice(pool, size=n, replace=True)   # 진입과 독립 → 신호 파괴
+        rr = rng.choice(pool, size=n, replace=True)   # 진입과 독립 → 시점 정보 없음
         k = 0
         for f in FOLDS:
             r = rr[entry_mask(ed, f.test_lo, f.test_hi)]
@@ -64,14 +64,14 @@ def draw(fig, axes, p):
     ax1.bar(ks, share, width=0.62, color=colors, linewidth=0)
     ax1.set_xticks(ks)
     ax1.set_xlabel(f"Test folds with positive mean R (out of {n_folds})")
-    ax1.set_ylabel("Share of signal-free strategies (%)")
+    ax1.set_ylabel("Share of shuffled strategies (%)")
     ax1.set_ylim(0, share.max() * 1.32)
     ax1.grid(axis="x", visible=False)
-    ax1.set_title("Fold-count bar: how often noise clears it", fontsize=12.5, fontweight="normal", pad=10)
+    ax1.set_title("Fold-count bar: how often shuffled entries clear it", fontsize=12.5, fontweight="normal", pad=10)
     # 통과 영역 직접 라벨(숫자는 이 하나만)
     y_lab = share[PASS_K:].max() + share.max() * 0.06
     ax1.annotate(
-        f"{pass_frac:.0%} of pure noise\npasses {PASS_K} of {n_folds}",
+        f"{pass_frac:.0%} of them still\npass {PASS_K} of {n_folds}",
         xy=((PASS_K + n_folds) / 2, y_lab), xytext=(0, 0), textcoords="offset points",
         ha="center", va="bottom", color=p["ink"], fontsize=12, fontweight="bold",
     )
@@ -90,13 +90,13 @@ def draw(fig, axes, p):
                  xy=(p95, ymax * 1.14), xytext=(-7, 0), textcoords="offset points",
                  ha="right", va="top", color=p["ink"], fontsize=10.5)
 
-    fig.suptitle("Pure noise passes “5 of 6 folds positive” about half the time",
+    fig.suptitle("Shuffled entries still pass “5 of 6 folds positive” about half the time",
                  x=0.0, ha="left", fontsize=16, fontweight="bold", color=p["ink"], y=1.03)
     fig.tight_layout(w_pad=3.0)
     caption(
         fig,
-        f"Simulation, {N_DRAWS:,} signal-free strategies (seed {SEED}), entry dates and returns resampled from a "
-        f"600-trade synthetic pool with no entry signal — prop_gate.py random_entry_control.\n"
+        f"Simulation, {N_DRAWS:,} strategies (seed {SEED}), entry dates and returns resampled independently from a 600-trade "
+        f"synthetic pool with mean +0.09R (with mean 0R, 10% pass) — prop_gate.py random_entry_control.\n"
         f"6 rolling test folds 2020–2026, cost 46 bp, stop 10%. First 50 draws = README run. {GENERATED}.",
         p,
     )

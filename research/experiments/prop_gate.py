@@ -14,7 +14,8 @@ bool 도, "monster<50%" 같은 하드코딩 임계값도 두지 않는다. 숫�
      raw k/6 과 clean-OOS k/N(test_lo≥train_hi) 을 둘 다 보고한다. 6클린폴드 주장 금지.
   3. 분포 모양(dist_shape) + 취약성(fragility_report: monster top-5/20, 최장연패, 꼬리제거).
   4. **미접촉 최종창** (R1) — untouched_lo≤진입<untouched_hi 트레이드의 기대값 R·n 을
-     walk-forward 폴드와 **별개로** 보고(탐색 중 절대 안 본 held-out 확인 슬라이스).
+     따로 한 줄로 보고. ⚠️ 표본이 겹친다: 이 창은 마지막 폴드와 OOS 안에 있어 1·2·3·5 의 숫자에도
+     들어간다. 탐색 때 이 창을 안 봤다는 것은 연구자가 지킬 일이고, 배터리가 빼 주지 않는다.
   5. gate_report(oos_R, fold_expectancies, entry, cost_curve) 호출 → 배포신호 dict.
 
 원칙(비협상):
@@ -241,7 +242,7 @@ def prop_gate(
     fragility["monster_share_top5"] = monster_share(oos_R_prim, k=5)
     fragility["monster_share_top20"] = monster_share(oos_R_prim, k=20)
 
-    # === (4) 미접촉 최종창 (R1) — 폴드와 별개로 보고 ===
+    # === (4) 미접촉 최종창 (R1) — 따로 보고하지만 표본은 마지막 폴드·OOS 와 겹친다 ===
     unt_mask = entry_mask(entry, lo=untouched_lo, hi=untouched_hi)
     unt_R = r_multiples(ret[unt_mask] - primary_cost, stop)
     untouched = {
@@ -340,7 +341,7 @@ def _print_summary(rep: dict) -> None:
           f"({'생존' if tr['expectancy_ex'] > 0 else '붕괴'})")
 
     u = rep["untouched"]
-    print(f"\n[4] 미접촉 최종창 (R1 held-out) [{u['lo']}~{u['hi']}) — 폴드와 별개")
+    print(f"\n[4] 미접촉 최종창 (R1 held-out) [{u['lo']}~{u['hi']}) — 마지막 폴드·OOS 에도 포함된 표본")
     print(f"  n={u['n']}  기대값R={u['expectancy_R']:+.3f}  "
           f"승률={u['dist']['win_rate']:.0%}  왜도={u['dist']['skew']:+.2f}")
 
@@ -378,15 +379,19 @@ def random_entry_control(
     untouched_hi: str = UNTOUCHED_HI,
     verbose: bool = True,
 ) -> dict:
-    """랜덤 음성대조 (R1) — 게이트의 **자체 위양성률**을 보정한다.
+    """랜덤 음성대조 (R1) — 진입 시점을 섞은 같은 수익 풀이 게이트의 바를 얼마나 자주 넘는지 잰다.
 
     한 셋업의 marginal 분포/타이밍을 흉내낸 무작위 트레이드를 게이트에 태운다:
     진입일은 ``all_entry_dates`` 에서, 수익은 ``returns_pool`` 에서 **독립적으로**
     복원추출해 무작위 페어링한다(진입→수익의 실제 관계를 파괴). 이러면 진입일의
-    시간분포와 수익의 marginal 분포는 보존되지만 신호는 없다. 이 draw 들이 얼마나
-    자주 "5/6 폴드" 같은 바를 넘는지 = 게이트가 순수 노이즈를 통과시키는 빈도.
+    시간분포와 수익의 marginal 분포는 보존되고 **시점 정보만** 사라진다.
 
-    무작위가 clean-OOS 폴드 바를 실제 셋업 못지않게 자주 넘으면 바가 너무 느슨하다.
+    ⚠️ 엣지가 0 인 널이 아니다. 풀의 평균이 그대로 남으므로 널의 중심은 그 전략 자신의 평균이다. 그래서
+    (1) 평균이 양수인 풀은 섞어도 폴드 바를 자주 넘고, (2) 시점과 무관하게 고른 엣지는 진짜여도 이 널의
+    p95 를 못 넘을 수 있다. 재는 것은 "언제 샀나"의 값어치뿐이다. 순수 노이즈의 통과율은 비용 뒤 평균을
+    0 으로 옮긴 풀을 넘기면 나온다(:func:`main`).
+
+    시점을 섞은 것이 clean-OOS 폴드 바를 실제 셋업 못지않게 자주 넘으면 바가 너무 느슨하다.
 
     ``untouched_lo``·``untouched_hi`` 는 시그니처 호환으로만 남았다 — 미접촉창은 이 결과에 들어간 적이 없다.
 
@@ -432,13 +437,13 @@ def random_entry_control(
     }
     if verbose:
         print(f"\n{'=' * 72}\n  랜덤 음성대조 — {n_draws} draws × {n_per_draw} trades "
-              f"(게이트 위양성률 보정)\n{'=' * 72}")
+              f"(진입 시점만 섞음)\n{'=' * 72}")
         print(f"  raw ≥5/6 폴드 도달: {out['raw_ge5_frac']:.1%} of draws")
         print(f"  clean-OOS 전폴드(≥{clean_val}/{clean_val}) 양수 도달: "
               f"{out['clean_all_positive_frac']:.1%} of draws")
         print(f"  OOS 기대값R: 평균 {out['oos_expectancy_R_mean']:+.3f}  "
               f"p95 {out['oos_expectancy_R_p95']:+.3f}")
-        print("  → 무작위가 이 바를 자주 넘으면 게이트가 너무 느슨하다(사람이 판단).")
+        print("  → 시점을 섞어도 자주 넘는 바는 시점의 증거가 못 된다(사람이 판단).")
     return out
 
 
@@ -456,12 +461,15 @@ def _synthetic_setup(seed: int = 0, edge: float = 0.0):
 
 
 def main() -> int:
-    """DB 불요 합성 스모크 — 하버스가 end-to-end 로 도는지 확인(엣지 있는 셋업 + 음성대조)."""
+    """DB 불요 합성 스모크 — 엣지 있는 셋업, 그 진입 시점을 섞은 대조, 평균 0 인 순수 노이즈 대조."""
     print("=== prop_gate 합성 스모크 (DB 불요) ===")
     entry, ret = _synthetic_setup(seed=1, edge=0.02)
     rep = prop_gate(entry, ret, stop=0.10, label="synthetic_edge")
     print(f"\n  [반환 dict 키] {sorted(rep)}")
     random_entry_control(entry, ret, stop=0.10, n_per_draw=len(ret), n_draws=50, seed=7)
+    noise = random_entry_control(entry, ret - ret.mean() + COSTS[0], stop=0.10, n_per_draw=len(ret), n_draws=1000, seed=7, verbose=False)
+    print(f"  비교 — 비용 뒤 평균이 0 인 순수 노이즈 1000 draws: raw ≥5/6 {noise['raw_ge5_frac']:.1%}, "
+          f"clean 전폴드 {noise['clean_all_positive_frac']:.1%}")
     return 0
 
 

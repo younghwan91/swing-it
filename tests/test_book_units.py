@@ -723,3 +723,16 @@ def test_trailing_adv_min_obs_masks_a_window_with_one_trade():
     assert np.isnan(trailing_adv(tv, close, min_obs=ADV_MIN_OBS)[0, 21])
     full = np.full((1, 30), 7.0)
     assert trailing_adv(full, full, min_obs=ADV_MIN_OBS)[0, 25] == pytest.approx(7.0)
+
+
+def test_ir_of_a_constant_series_is_nan():
+    assert np.isnan(ir([0.1] * 3))
+
+
+def test_nw_t_rows_follows_the_core_minimum_sample():
+    from krx_quant_core.stats.metrics import newey_west_t
+
+    from swing_it.diagnostics.hac import nw_t_rows
+    assert np.isnan(nw_t_rows(np.array([[1.0, 2.0, 3.0]]), lag=2)[0])
+    x = np.array([1.0, 2.0, 1.5, 3.0])
+    assert nw_t_rows(x[None, :], lag=2)[0] == pytest.approx(newey_west_t(x, 2)[1])

@@ -184,6 +184,17 @@ def test_battery_numbers_by_hand():
     assert rep["untouched"]["expectancy_R"] == pytest.approx(2.0)
 
 
+def test_demo_noise_rate_quoted_in_the_docs():
+    """README·guide·alpha-research 가 인용하는 두 수: 시점만 섞으면 46%, 평균까지 0 이면 약 10%."""
+    from research.experiments.prop_gate import COSTS, _synthetic_setup
+
+    entry, ret = _synthetic_setup(seed=1, edge=0.02)
+    kw = dict(stop=0.10, n_per_draw=len(ret), seed=7, verbose=False)
+    assert random_entry_control(entry, ret, n_draws=50, **kw)["raw_ge5_frac"] == pytest.approx(0.46)
+    noise = random_entry_control(entry, ret - ret.mean() + COSTS[0], n_draws=1000, **kw)
+    assert noise["raw_ge5_frac"] == pytest.approx(0.093)
+
+
 # --- 다중검정 원장 배선 -------------------------------------------------------
 
 def test_prop_gate_records_config_and_derives_n_trials(tmp_path, monkeypatch):
