@@ -1105,7 +1105,7 @@ class BatchJudge:
         except (httpx.HTTPError, ValueError) as exc:
             self.log(f"listing batches failed: {exc}")
             return None
-        known = {b["id"] for b in self._load_state().get("batches", [])}
+        known = {b["id"] for b in self._load_state().get("batches", [])} | self._batch_ids_elsewhere()
         out = []
         for b in listed.get("data") or []:
             total = sum((b.get("request_counts") or {}).values())
@@ -1192,6 +1192,8 @@ class BatchJudge:
         state = self._load_state()
         if batch_id in {b["id"] for b in state.get("batches", [])}:
             raise ValueError(f"{batch_id} is already recorded")
+        if batch_id in self._batch_ids_elsewhere():
+            raise ValueError(f"{batch_id} belongs to another run in {self.state.parent}")
         matches = [u for u in state.get("uncertain_submits", []) if u["requests"] == total and not self._predates(batch, u)]
         if len(matches) != 1:
             raise ValueError(
@@ -1559,21 +1561,32 @@ class BatchJudge:
         self._save_state({"run": run, "batches": [], "history": history})
         return self._finish(run, unique, summary, max_submit=max_submit)
 
+    def _other_states(self) -> list[dict]:
+        """같은 폴더에 있는 다른 런의 상태들.
+
+        Returns:
+            상태 dict 목록.
+        """
+        return [json.loads(p.read_text(encoding="utf-8"))
+                for p in sorted(self.state.parent.glob("*.state.json")) if p != self.state]
+
+    def _batch_ids_elsewhere(self) -> set[str]:
+        """다른 런이 기록한 배치 id(끝난 런의 ``history`` 포함) — 이 런의 불확실한 생성일 수 없다.
+
+        Returns:
+            배치 id 집합.
+        """
+        return {b["id"] for state in self._other_states()
+                for part in (state, *state.get("history", [])) for b in part.get("batches", [])}
+
     def _keys_in_flight_elsewhere(self) -> set[str]:
-        """같은 폴더의 다른 런이 제출하고 아직 수집하지 않은 쌍 키 — 다시 제출하면 같은 판정을 두 번 산다.
+        """다른 런이 제출하고 아직 수집하지 않은 쌍 키 — 다시 제출하면 같은 판정을 두 번 산다.
 
         Returns:
             쌍 키 집합.
         """
-        out: set[str] = set()
-        for path in self.state.parent.glob("*.state.json"):
-            if path == self.state:
-                continue
-            other = json.loads(path.read_text(encoding="utf-8"))
-            for b in other.get("batches", []):
-                if not b.get("processed"):
-                    out.update(b["custom_ids"].values())
-        return out
+        return {key for state in self._other_states() for b in state.get("batches", [])
+                if not b.get("processed") for key in b["custom_ids"].values()}
 
     def _finish(
         self,
@@ -1606,6 +1619,8 @@ class BatchJudge:
         submitted = {b["chunk"] for b in self._load_state()["batches"]}
         cached = self.cached_rows()
         judged: set[int] = set()  # 다른 런이 그 사이 다 판정한 청크 — 보낼 것이 없다
+        in_flight = self._keys_in_flight_elsewhere()
+        held = 0  # 다른 런이 제출해 둔 쌍이 든 청크 — 그 런을 수집할 때까지 미룬다
         remaining: list[tuple[int, list[str], list[BatchRequest]]] = []
         for i, chunk_keys in enumerate(run["chunks"]):
             if i in submitted:
@@ -1623,6 +1638,9 @@ class BatchJudge:
             if not left_keys:
                 judged.add(i)
                 continue
+            if not in_flight.isdisjoint(left_keys):
+                held += 1
+                continue
             reqs = [build_request(by_key[k], run["model"], addendum, cache_system) for k in left_keys]
             remaining.append((i, left_keys, reqs))
         if remaining:
@@ -1638,6 +1656,8 @@ class BatchJudge:
                 raise BudgetExceeded(
                     f"remaining estimate ${est['usd']:.2f} > budget ${self.budget_usd:.2f}"
                 )
+        if held:
+            self.log(f"{held} chunk(s) wait for pairs another run has submitted -- collect that run, then rerun")
         wave = remaining if max_submit is None else remaining[:max_submit]
         if len(wave) < len(remaining):
             self.log(f"submitting {len(wave)} of {len(remaining)} remaining chunk(s) this wave")

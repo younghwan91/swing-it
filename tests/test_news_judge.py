@@ -1143,3 +1143,35 @@ def test_torn_line_is_reported_and_skipped(tmp_path: Path) -> None:
     j.log = said.append
     assert list(j.cached_rows()) == ["x"]
     assert "cache.jsonl:2" in said[0]
+
+
+def test_another_runs_batch_is_not_mistaken_for_the_lost_create(tmp_path: Path) -> None:
+    """요청이 나가기 전에 멈춘 런을, 같은 크기의 다른 런 배치가 영영 막던 경우."""
+    api, dropped = FakeAPI(), []
+
+    def drop_first(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and not dropped:
+            dropped.append(1)
+            raise KeyboardInterrupt
+        return api(request)
+
+    kw = dict(sample=1, stratify=["month"], seed=1)
+    with pytest.raises(KeyboardInterrupt):
+        _named(tmp_path, drop_first, "a").run([_pair(1)], **kw)
+    _named(tmp_path, api, "b").run([_pair(2)], **kw)
+    with pytest.raises(ValueError, match="another run"):
+        _named(tmp_path, api, "a").adopt_batch("b1")
+    assert _named(tmp_path, api, "a").run([_pair(1)], **kw)["succeeded"] == 1 and api.posts == 2
+
+
+def test_resume_waits_for_pairs_another_run_has_submitted(tmp_path: Path) -> None:
+    pairs, api = [_pair(i) for i in range(2)], FakeAPI()
+    kw = dict(sample=2, stratify=["month"], seed=1)
+    _named(tmp_path, api, "a", chunk=1).run(pairs, max_submit=1, **kw)
+    b = _named(tmp_path, api, "b")
+    b.collect = lambda entry: (_ for _ in ()).throw(KeyboardInterrupt)
+    with pytest.raises(KeyboardInterrupt):
+        b.run(pairs, **kw)
+    assert _named(tmp_path, api, "a", chunk=1).run(pairs, **kw)["chunks_left"] == 1 and api.posts == 2
+    _named(tmp_path, api, "b").collect_pending()
+    assert _named(tmp_path, api, "a", chunk=1).run(pairs, **kw)["chunks_left"] == 0 and api.posts == 2
