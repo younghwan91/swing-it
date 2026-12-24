@@ -133,3 +133,12 @@ def test_select_portfolio_asof_equals_the_book_of_that_day():
     book = select_lowvol_portfolio(prices, asof=dates[200], **kw)
     assert book.equals(select_lowvol_portfolio(prices[prices["date"] <= dates[200]], **kw))
     assert not book.equals(select_lowvol_portfolio(prices, **kw))
+
+
+def test_select_portfolio_accepts_timestamp_dates():
+    """날짜가 Timestamp 면 변동성 패널의 날짜와 글자가 달라 오류 없이 빈 책이 나왔다."""
+    prices, _ = _synthetic(n_codes=40)
+    kw = dict(vol_window=40, adv_floor=0, n_deciles=10, min_names=10)
+    stamped = prices.assign(date=pd.to_datetime(prices["date"]))
+    book = select_lowvol_portfolio(stamped, **kw)
+    assert len(book) and book["code"].tolist() == select_lowvol_portfolio(prices, **kw)["code"].tolist()

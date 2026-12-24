@@ -98,7 +98,7 @@ def test_price_adjust_rebuild_db_opens_a_writable_session(fake_pg, monkeypatch):
     from swing_it import price_adjust
 
     seen: list = []
-    monkeypatch.setattr(price_adjust, "rebuild_adjusted_table", lambda con: seen.append(con) or 0)
+    monkeypatch.setattr(price_adjust, "rebuild_adjusted_table", lambda con: seen.append(con) or 1)
     monkeypatch.setattr(sys, "argv", ["price_adjust", "--rebuild-db", "--db", _DSN])
     assert price_adjust.main() == 0
     _, _, made = fake_pg[0]
@@ -419,3 +419,73 @@ def test_read_research_reports_catches_result_without_delisted(tmp_path):
     with pytest.raises(AssertionError, match="폐지"):
         _assert_table_has_delisted(con, pd.DataFrame({"code": ["000001"]}), table="naver_research_reports",
                                    date_col="write_date", start=None, end=None)
+
+
+# --- 쓰기·날짜·구조의 가장자리 (2026-12-24 리뷰) -----------------------------------
+
+_BAR = dict(code="000001", open=1, high=1, low=1, close=1, volume=1, trade_value=1, flu_rt=0, source="kiwoom")
+
+
+def _supply_db(tmp_path):
+    con = connect(tmp_path / "s.db")
+    con.executemany("INSERT INTO supply_demand(code, date, foreign_, source) VALUES (?,?,?,?)", [
+        ("000001", "2024-05-01", 1, "kiwoom"), ("999999", "2024-05-01", 2, "naver"), ("000001", "2024-12-30", 3, "kiwoom")])
+    con.commit()
+    return con
+
+
+def test_failed_sqlite_upsert_leaves_nothing_for_the_next_commit(tmp_path):
+    from swing_it.storage import ADJUSTED_BAR_COLUMNS, read_prices, upsert_daily_bars_adjusted
+
+    con = connect(tmp_path / "u.db")
+
+    def rows():
+        yield tuple({**_BAR, "date": "2024-01-02"}.get(c) for c in ADJUSTED_BAR_COLUMNS)
+        raise RuntimeError("source died")
+
+    with pytest.raises(RuntimeError, match="source died"):
+        upsert_daily_bars_adjusted(con, rows(), n=2)
+    con.commit()
+    assert read_prices(con, require_delisted=False).empty
+
+
+def test_supply_end_accepts_compact_dates(tmp_path):
+    """SQLite 에서 '2024-12-30' <= '20240601' 은 참이다 — 상한 뒤의 행이 새던 자리."""
+    from swing_it.storage import read_supply_demand
+
+    con = _supply_db(tmp_path)
+    kw = dict(cols=("code", "date", "foreign_"))
+    assert len(read_supply_demand(con, end="20240601", **kw)) == len(read_supply_demand(con, end="2024-06-01", **kw)) == 2
+
+
+def test_supply_without_code_cannot_skip_the_delisted_check(tmp_path):
+    from swing_it.storage import read_supply_demand
+
+    con = _supply_db(tmp_path)
+    with pytest.raises(AssertionError, match="code"):
+        read_supply_demand(con, cols=("date", "foreign_"), sources=("kiwoom",))
+    assert len(read_supply_demand(con, cols=("date", "foreign_"), require_delisted=False)) == 3
+
+
+def test_old_sqlite_supply_table_gets_its_source_column(tmp_path):
+    import sqlite3
+
+    from swing_it.storage import read_supply_demand
+
+    raw = sqlite3.connect(tmp_path / "old.db")
+    con = connect(tmp_path / "new.db")
+    ddl = con.execute("SELECT sql FROM sqlite_master WHERE name='supply_demand'").fetchone()[0]
+    raw.execute("\n".join(line for line in ddl.splitlines() if not line.strip().startswith("source")))
+    assert "source" not in {r[1] for r in raw.execute("PRAGMA table_info(supply_demand)")}
+    raw.commit()
+    raw.close()
+    assert read_supply_demand(connect(tmp_path / "old.db"), require_delisted=False).empty
+
+
+def test_rebuild_of_an_empty_table_is_not_a_success(tmp_path, monkeypatch):
+    from swing_it import price_adjust
+
+    monkeypatch.setattr(sys, "argv", ["price_adjust", "--db", str(tmp_path / "e.db"), "--rebuild-db"])
+    with pytest.raises(SystemExit) as e:
+        price_adjust.main()
+    assert "daily_bars" in str(e.value)
