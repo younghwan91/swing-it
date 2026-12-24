@@ -75,7 +75,7 @@ def main() -> int:
     con = connect(os.environ["KR_QUANT_DB"])
     con.set_session(readonly=True, autocommit=True)
     con.cursor().execute("set statement_timeout='120s'")
-    cache = Path(os.environ.get("SMALLCAP_CACHE", "/tmp"))
+    cache = Path(os.environ["SMALLCAP_CACHE"])  # smallcap_s4 가 쓴 디렉터리
     obj = pickle.load(open(cache / "smallcap_s4_fills.pkl", "rb"))
     codes = obj["codes"]
     L.assert_explore(codes)

@@ -35,7 +35,10 @@ dev = ["pytest>=8.0", "ruff==0.16.2", "matplotlib>=3.8"]
 # ML 수익률 예측(research/experiments/ml_forecast_*). 버전이 바뀌면 결정성이 깨진다 — 핀을 사전등록과 함께 고친다.
 ml = ["lightgbm==4.7.0"]
 # 베이지안 최적화(swing_it.validation.optimization.mini_bo, research/experiments/contrarian_bo.py) — 지연 import.
-bo = ["optuna>=3"]
+# numba 는 그 목적함수(contrarian_retail.simulate_fast)의 엔진이다 — 없으면 NameError 로 죽는다.
+bo = ["optuna>=3", "numba>=0.60"]
+# 최적화 북(swing_it.book.optimized)의 솔버. 버전이 바뀌면 해가 5e-6 쯤 움직인다 — 골든 재생과 함께 고친다.
+portfolio = ["krx-quant-core[portfolio]==0.10.1", "cvxpy==1.9.3", "clarabel==0.11.1"]
 
 [project.scripts]
 # 데이터 수집 CLI(kq-collect*)는 collectors/와 함께 quant-airflow로 이전됨.

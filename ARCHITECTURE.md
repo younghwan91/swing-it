@@ -118,7 +118,7 @@ news.labelset ──► news.prompt
 | storage | sqlite3, psycopg2(지연, `pg` extra), pandas, numpy |
 | price_adjust · features · strategies · pipeline.checks | numpy, pandas (pipeline.gate·stages 는 표준 라이브러리만 — 린트가 읽는다) |
 | engine | krx-quant-core `backtest.panels`·`backtest.crosssectional`·`stats.metrics` |
-| validation | krx-quant-core `stats.cv`, scipy, optuna(지연, **어느 extra 에도 선언 안 됨**) |
+| validation | krx-quant-core `stats.cv`, scipy, optuna(지연, `bo` extra) |
 | diagnostics | krx-quant-core `stats.{fragility,sharpe,trials}`·`runtime` |
 | book | scipy, krx-quant-core `market`·`costs`, `core_layer` 경유 `portfolio.optimize`·`risk.factor_model`·`data.risk_inputs`(core main 커밋 전용) |
 | news | httpx, psycopg2, krx-quant-core `market.session` |
@@ -146,7 +146,8 @@ news.labelset ──► news.prompt
 |---|---|---|
 | `pipeline-mutations` | 3.12 | `.[dev]` 설치 → `check_pipeline_mutations.py` (변이 93개) |
 | `test` | 3.11·3.12·3.13 | `ruff check src/ tests/ research/ scripts/ examples/` → `check_guardrails.py` → `pytest -q` |
-| `research` | 3.12 | `.[dev,ml]` + core `@8286e3e[portfolio]` + cvxpy·clarabel → ML·PEAD 최적화·북 시험, **건너뛰면 실패** → 코어 변이 3개 |
+| `research` | 3.12 | `.[dev,ml,bo,portfolio]` → ML·PEAD 최적화·북·numba/optuna 시험, **건너뛰면 실패** → 코어 변이 3개 |
+| `locked` | 3.13 | `uv sync --locked --extra dev` → `pytest -q` (문서의 `uv run` 환경, `uv.lock` 어긋남 검사) |
 | `typecheck` | 3.12 | `.[dev]` + `mypy==2.4.1` → `mypy` (설정은 pyproject `[tool.mypy]`, 면제 목록은 줄어들기만 한다) |
 | `pre-commit` | 3.12 | `pre-commit==4.2.0` → `pre-commit run --all-files` (`.pre-commit-config.yaml`, 원장 비교 때문에 `fetch-depth: 0`) |
 | `commit-identity` | — | 작성자·커미터 이메일 허용 목록 |
@@ -158,7 +159,7 @@ news.labelset ──► news.prompt
 | 변수 | 읽는 곳 | 용도 | 기본값 |
 |---|---|---|---|
 | `KR_QUANT_DB` | `storage.py:38,47,60`, `news/judgments_db.py:283`, `scripts/compare_price_adjust.py:39`, 러너 다수 | Postgres DSN | 비면 SQLite `data/swing_it.db`. `.env` 는 `load_env_db()` 를 부를 때만 읽는다 |
-| `ANTHROPIC_API_KEY` | `news/judge.py:995`, `news/labelset.py:59` | Anthropic `x-api-key` | judge 는 없으면 `../quant-airflow/.env` 를 직접 파싱한다(`judge.py:996-1000`) |
+| `ANTHROPIC_API_KEY` | `news/judge.py:995`, `news/labelset.py:59` | Anthropic `x-api-key` | 없으면 멈춘다. 다른 레포의 `.env` 는 읽지 않는다 |
 | `SWING_DART_DBS` | `features/catalysts.py:44` | DART SQLite 경로들(`os.pathsep` 구분) | `~/git/scalp-it/data/*.db` |
 | `OMP_NUM_THREADS` | `book/pool.py:13` | 포크 풀 전에 미설정이면 경고 | — |
 | `PIPELINE_BASE_REF` | `scripts/check_guardrails.py:844` | 원장 덧붙이기 검사 기준 | `origin/main` |

@@ -44,7 +44,7 @@
 | L10 | `.gitignore` 보강 | P3 | 위생 | `.gitignore` | `.env.*`·`settings.local.json`·`graphify-out/`·`*.pkl` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 닫힘 |
 | L12 | `numpy`·`optuna` 미선언 | P3 | 의존성 | `pyproject.toml` | `numpy>=1.24`, extra `bo` | [#28](https://github.com/younghwan91/swing-it/issues/28) | 닫힘 |
 | L7 | `KR_QUANT_DB` 접두 일치 | P3 | 설정 | `src/swing_it/storage.py:53` | #30 의 `swing_it.settings` 로 옮기며 정확히 일치 | — (#30 뒤) | 닫힘 — 이름이 정확히 같은 줄만 읽는다 |
-| L11 | 형제 레포 `.env` 직접 파싱 | P2 | 보안 위생 | `src/swing_it/news/judge.py:1459-1470` | 환경 변수만 받고 없으면 멈춤, settings 로 | — (#30 뒤) | 대기 |
+| L11 | 형제 레포 `.env` 직접 파싱 | P2 | 보안 위생 | `src/swing_it/news/judge.py:1459-1470` | 환경 변수만 받고 없으면 멈춤, settings 로 | — (#30 뒤) | 닫힘 — 환경 변수만 읽는다 |
 | L13 | `NAVER_SUPPLY_COLS` 참조 0 | P3 | 정리 | `src/swing_it/storage.py:648` | 문서용 상수로 유지하거나 docstring 으로(선택) | — | 선택 |
 | L14 | 문서 드리프트 잔여 | P3 | 문서 | `docs/alpha-research.md` §5, `.gitignore:13` | §5 트리에 `book/`·`pipeline/`·`news/`, 린트 표에 (j)(k)(l), 주석의 스크립트 이름 | — (`.gitignore` 는 [#28](https://github.com/younghwan91/swing-it/issues/28)) | 열림 |
 

@@ -10,7 +10,7 @@
 | 변수 | 상수 | 필드 | 읽는 곳(위임) | 규칙(전과 같음) |
 |---|---|---|---|---|
 | `KR_QUANT_DB` | `ENV_KR_QUANT_DB` | `kr_quant_db` | `storage.load_env_db`·`storage.db_default` | 비거나 없으면 SQLite. `.env` 는 `load_env_db()` 를 부를 때만 읽고, 찾은 값을 `os.environ` 에 되쓴다 |
-| `ANTHROPIC_API_KEY` | `ENV_ANTHROPIC_API_KEY` | `anthropic_api_key` | `news.judge._api_key`·`news.labelset._key` | 빈 값은 없는 것과 같다. judge 는 없으면 `../quant-airflow/.env` 를 읽는다. labelset 은 `SystemExit` |
+| `ANTHROPIC_API_KEY` | `ENV_ANTHROPIC_API_KEY` | `anthropic_api_key` | `news.judge._api_key`·`news.labelset._key` | 빈 값은 없는 것과 같다. judge 는 없으면 첫 요청에서 멈춘다. labelset 은 `SystemExit` |
 | `SWING_DART_DBS` | `ENV_SWING_DART_DBS` | `swing_dart_dbs` | `features.catalysts.dart_db_paths` | `os.pathsep` 로 나누고 빈 항목은 버린다. 비면 `DEFAULT_DART_DBS` |
 | `OMP_NUM_THREADS` | `ENV_OMP_NUM_THREADS` | `omp_num_threads` | `book.pool.fork_pool` | **있는지만** 본다. 빈 값도 경고하지 않는다 |
 

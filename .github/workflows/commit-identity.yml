@@ -63,8 +63,9 @@ jobs:
                && git cat-file -e "${{ github.event.before }}" 2>/dev/null; then
             RANGE="${{ github.event.before }}..${{ github.sha }}"
           else
-            # 새 브랜치/강제 푸시 등 before를 못 쓰는 경우: 최근 50개만
-            RANGE="$(git rev-list -n 50 ${{ github.sha }} | tail -1)^..${{ github.sha }}" || RANGE="${{ github.sha }}"
+            # 새 브랜치/강제 푸시 등 before를 못 쓰는 경우: 기본 브랜치에 아직 없는 커밋 전부.
+            # 개수로 자르면 긴 브랜치의 앞쪽 커밋이 검사 없이 공개된다.
+            RANGE="origin/${{ github.event.repository.default_branch }}..${{ github.sha }}"
           fi
 
           echo "검사 범위: $RANGE"
@@ -76,6 +77,10 @@ jobs:
           echo "$ALLOWED" | sed 's/^/  /'
           echo
 
+          # 여기서 git 이 실패하면 잡도 실패해야 한다. 오류를 삼키면 범위를 못 읽은 채 통과한다.
+          # 빈 범위(태그 푸시 등)는 정상이다.
+          COMMITS=$(git log --format='%H|%ae|%ce|%s' "$RANGE")
+
           BAD=0
           while IFS='|' read -r sha author committer subject; do
             [ -z "$sha" ] && continue
@@ -85,7 +90,7 @@ jobs:
                 BAD=1
               fi
             done
-          done < <(git log --format='%H|%ae|%ce|%s' "$RANGE" 2>/dev/null || true)
+          done <<< "$COMMITS"
 
           if [ "$BAD" -eq 1 ]; then
             echo
