@@ -20,7 +20,7 @@ dependencies = [
     "numpy>=1.24",
     # 검증 통계·성과지표·횡단면 루프·가격제한폭의 정본. 세 레포(scalp-it·daytrade-it·
     # swing-it)가 같은 수익열에서 같은 숫자를 내게 하려고 공유한다. 태그로 고정.
-    "krx-quant-core==0.10.1",
+    "krx-quant-core==0.10.2",
     # 뉴스 LLM 판정기(swing_it.news.judge·labelset)의 raw HTTP. SDK 를 쓰지 않는다(daytrade-it 판정기와 같은
     # 요청을 바이트 단위로 보내려고). krx-quant-core → kiwoom-client 로 이미 깔리지만 직접 쓰므로 명시한다.
     "httpx>=0.27",
@@ -38,7 +38,7 @@ ml = ["lightgbm==4.7.0"]
 # numba 는 그 목적함수(contrarian_retail.simulate_fast)의 엔진이다 — 없으면 NameError 로 죽는다.
 bo = ["optuna>=3", "numba>=0.60"]
 # 최적화 북(swing_it.book.optimized)의 솔버. 버전이 바뀌면 해가 5e-6 쯤 움직인다 — 골든 재생과 함께 고친다.
-portfolio = ["krx-quant-core[portfolio]==0.10.1", "cvxpy==1.9.3", "clarabel==0.11.1"]
+portfolio = ["krx-quant-core[portfolio]==0.10.2", "cvxpy==1.9.3", "clarabel==0.11.1"]
 
 [project.scripts]
 # 데이터 수집 CLI(kq-collect*)는 collectors/와 함께 quant-airflow로 이전됨.

@@ -17,7 +17,7 @@
   `news/judgments_db`(→ `judges`·`article_judgments`), SQLite `init_db`. 그 밖의 코드는 DB 에 쓰지 않는다.
 - `storage.py`·`price_adjust.py`·`pipeline/checks.py` 는 운영 마운트가 import 한다. 이 셋에 무거운 import 를 모듈 최상단에 더하지 않는다
   (`storage.read_prices` 등이 pandas 를 함수 안에서 import 하는 이유다).
-- krx-quant-core 는 `==0.10.1` 핀(2026-12-21, 0.10.0 에서 올림 — kiwoom-client 상한만 `<0.8` 로 넓힌 릴리스라 코드는 0.10.0 과 같다). portfolio·risk·impact 층은 0.10.0 부터 있지만 옛 환경에서 죽지 않도록 `core_layers.core_layer()` 로만 지연 로드한다.
+- krx-quant-core 는 `==0.10.2` 핀(2026-12-25, 0.10.1 에서 올림 — 주문 재시작·종가·캐시·통계 결함을 고친 릴리스라 코드가 0.10.1 과 다르다). portfolio·risk·impact 층은 0.10.0 부터 있지만 옛 환경에서 죽지 않도록 `core_layers.core_layer()` 로만 지연 로드한다.
 
 ## 코드 컨벤션·금지 패턴
 - 파일마다 `from __future__ import annotations`. 주석·docstring 은 한국어가 기본. 선택 의존(psycopg2·optuna·numba·cvxpy)은 함수 안에서
